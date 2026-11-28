@@ -43,7 +43,7 @@ DEFAULT_SETTINGS = {
     "pass": "",
     "sceneCount": 30,
     "pageZoom": 100,
-    "videoDevice": -1,      # -1 = snapshots from the IP camera; 0, 1, 2... = a camera input on this computer
+    "videoDevice": -1,      # -1 = snapshots from the IP camera; -2 = Redcast's camera (shared); 0, 1, 2... = a camera input on this computer
     # END Stream: on/off switch + ordered list of hotkeys.
     # Each step presses `keys`, then waits `delay` seconds before the NEXT step.
     "endEnabled": True,
@@ -140,7 +140,7 @@ def normalize_settings(payload, existing):
         "pass": password,
         "sceneCount": clamp_int(payload.get("sceneCount"), 1, 50, 30),
         "pageZoom": clamp_int(payload.get("pageZoom"), 50, 200, 100),
-        "videoDevice": clamp_int(payload.get("videoDevice", existing.get("videoDevice", -1)), -1, 31, -1),
+        "videoDevice": clamp_int(payload.get("videoDevice", existing.get("videoDevice", -1)), -2, 31, -1),
         "endEnabled": bool(payload.get("endEnabled", True)),
         "endSteps": clean_steps(payload.get("endSteps", [])),
         "sermonPreset": clamp_int(payload.get("sermonPreset", existing.get("sermonPreset", 0)), 0, 50, 0),
@@ -279,6 +279,45 @@ def camera_snapshot():
     return resp
 
 
+# ---------------------------------------------------------------- Redcast's camera (shared)
+# A capture card can only be opened by one program, so Redcast keeps it and hands out a small live copy (see Redcast's camshare.js).
+REDCAST_CAM_URL = "http://127.0.0.1:8767"
+
+
+@app.route("/api/redcast/status")
+def redcast_status():
+    """off = Redcast is not open, nocam = Redcast is open but its camera is not on, live = pictures are available."""
+    try:
+        j = requests.get(REDCAST_CAM_URL + "/camera/status", timeout=1.0).json()
+        state = "live" if j.get("camera") else "nocam"
+    except Exception:
+        state = "off"
+    resp = jsonify({"state": state})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/api/redcast/stream")
+def redcast_stream():
+    """Smooth live video for the preview, passed straight through (also works for a phone on the network)."""
+    try:
+        up = requests.get(REDCAST_CAM_URL + "/camera/stream", stream=True, timeout=(2, 8))
+    except Exception:
+        return Response(status=503)
+
+    def gen():
+        try:
+            for chunk in up.iter_content(chunk_size=16384):
+                if chunk:
+                    yield chunk
+        finally:
+            up.close()
+
+    resp = Response(gen(), mimetype="multipart/x-mixed-replace; boundary=rcframe")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 # ---------------------------------------------------------------- sermon link to Redcast
 # Redcast (same computer) listens on this port. Nothing here ever shows an error: if Redcast is closed, nothing happens.
 REDCAST_URL = "http://127.0.0.1:8765"
@@ -330,7 +369,7 @@ def recall_preset(preset_num: int):
 def device_snapshot():
     """A picture from the camera input chosen in Settings (None = use the IP camera's snapshot)."""
     try:
-        if int(get_settings().get("videoDevice", -1)) < 0:
+        if int(get_settings().get("videoDevice", -1)) == -1:
             return None
         mod = sys.modules.get("tracker")
         return mod.ENGINE.snapshot_jpeg() if mod is not None and mod.ENGINE is not None else None

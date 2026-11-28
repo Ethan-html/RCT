@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const ALLOWED_EVENTS = ['metrics', 'stream:ended', 'ffmpeg:log', 'tv:state', 'tv:closed', 'rtc:signal', 'media:changed', 'web:frame', 'web:state', 'remote:snap', 'remote:call'];
+const ALLOWED_EVENTS = ['metrics', 'stream:ended', 'ffmpeg:log', 'tv:state', 'tv:closed', 'rtc:signal', 'media:changed', 'web:frame', 'web:state', 'remote:snap', 'remote:call', 'camshare:want', 'camshare:status'];
 
 contextBridge.exposeInMainWorld('api', {
   captureSources: (light) => ipcRenderer.invoke('capture:sources', !!light),
@@ -49,6 +49,7 @@ contextBridge.exposeInMainWorld('api', {
   ltOpen: () => ipcRenderer.invoke('lt:open'),
   openLogs: () => ipcRenderer.invoke('logs:open'),
   logDir: () => ipcRenderer.invoke('logs:dir'),
+  camShareFrame: (dataUrl) => ipcRenderer.send('camshare:frame', dataUrl),
   remoteReply: (id, data) => ipcRenderer.send('remote:reply', id, data),
   remoteSetPin: (pin) => ipcRenderer.send('remote:setPin', pin),
   remoteAddress: () => ipcRenderer.invoke('remote:address'),

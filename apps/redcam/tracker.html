@@ -445,20 +445,20 @@ $("#armBtn").addEventListener("click", async () => {
 /* ---------------- settings ---------------- */
 function renderDevices() {
   const sel = $("#devSel"), box = $("#vthumbs"), known = new Set(devices.map((d) => d.index));
-  let html = '<option value="-1">IP camera snapshots (default)</option>';
+  let html = '<option value="-1">IP camera snapshots (default)</option><option value="-2">Redcast\'s camera (shared)</option>';
   if (deviceIndex >= 0 && !known.has(deviceIndex)) html += `<option value="${deviceIndex}">Camera input ${deviceIndex} (saved)</option>`;
   devices.forEach((d) => { html += `<option value="${d.index}">${d.label} (${d.width}x${d.height})</option>`; });
   sel.innerHTML = html; sel.value = String(deviceIndex); box.textContent = "";
-  if (!devices.length) return;
   const mk = (value, inner, cls) => {
     const b = document.createElement("button"); b.type = "button"; b.className = "vthumb " + cls + (deviceIndex === value ? " sel" : ""); b.innerHTML = inner;
     b.addEventListener("click", () => chooseDevice(value)); return b;
   };
   box.appendChild(mk(-1, "IP snapshots", "ip"));
+  box.appendChild(mk(-2, "Redcast's camera", "ip"));
   devices.forEach((d) => box.appendChild(mk(d.index, `<img alt="" src="${d.thumb}"><span>${d.label}</span>`, "")));
 }
 async function chooseDevice(i) {
-  try { await api("/api/video/device", { index: i }); deviceIndex = i; renderDevices(); toast(i < 0 ? "Using snapshots from the IP camera" : `Switching to camera input ${i}...`); }
+  try { await api("/api/video/device", { index: i }); deviceIndex = i; renderDevices(); toast(i === -1 ? "Using snapshots from the IP camera" : i === -2 ? "Using Redcast's camera" : `Switching to camera input ${i}...`); }
   catch (e) { toast(e.message, "error"); }
 }
 $("#devSel").addEventListener("change", (e) => chooseDevice(parseInt(e.target.value, 10)));
@@ -546,7 +546,7 @@ function startFeed() { $("#feed").src = "/api/tracker/stream?" + Date.now(); }
 $("#feed").addEventListener("error", () => setTimeout(startFeed, 2500));
 
 (async function init() {
-  try { const s = await (await fetch("/api/settings")).json(); sceneCount = parseInt(s.sceneCount, 10) || 30; deviceIndex = parseInt(s.videoDevice, 10) >= 0 ? parseInt(s.videoDevice, 10) : -1; } catch (e) {}
+  try { const s = await (await fetch("/api/settings")).json(); sceneCount = parseInt(s.sceneCount, 10) || 30; deviceIndex = parseInt(s.videoDevice, 10) >= -2 ? parseInt(s.videoDevice, 10) : -1; } catch (e) {}
   try { presets = await (await fetch("/presets.json?" + Date.now())).json(); } catch (e) {}
   try { cfg = await (await fetch("/api/tracker/config")).json(); } catch (e) { toast("Could not load tracking settings", "error"); }
   const first = cfg.settings.defaultPreset || 1;

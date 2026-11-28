@@ -134,6 +134,10 @@ body.editing .card .editov{display:flex}
 .preview .live i{width:6px;height:6px;border-radius:50%;background:#6b6b6b}
 .preview .live.ok i{background:var(--ok)}
 .preview .live.bad i{background:var(--accent)}
+.preview .rcart{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:10px;text-align:center;background:radial-gradient(120% 90% at 50% 0%,rgba(var(--accent-rgb),.10),transparent 60%),#0b0b0b}
+.preview .rcart svg{width:min(26%,84px);height:auto;filter:drop-shadow(0 6px 16px rgba(0,0,0,.5))}
+.preview .rcart b{font-size:15px;font-weight:700;color:var(--text);letter-spacing:.01em}
+.preview .rcart span{font-size:12px;color:var(--muted);max-width:90%}
 
 /* shown in the preview's place when the preview is switched off */
 .quick{flex:none;height:var(--top);overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:6px;align-content:start}
@@ -329,6 +333,11 @@ kbd{background:var(--surface-3);border:1px solid var(--line);border-bottom-width
   <div class="pbody">
     <div class="preview" id="previewBox">
       <img id="livePreview" alt="">
+      <div class="rcart hidden" id="redcastArt">
+        <svg viewBox="0 0 512 512" aria-hidden="true"><rect x="16" y="16" width="480" height="480" rx="112" fill="#141414" stroke="#2e2e2e" stroke-width="4"/><circle cx="256" cy="256" r="52" fill="#ef4b52"/><g fill="none" stroke="#ebebeb" stroke-width="30" stroke-linecap="round"><path d="M164 164A130 130 0 0 0 164 348"/><path d="M348 164A130 130 0 0 1 348 348"/></g><g fill="none" stroke="#ebebeb" stroke-width="26" stroke-linecap="round" opacity=".55"><path d="M108 108A210 210 0 0 0 108 404"/><path d="M404 108A210 210 0 0 1 404 404"/></g></svg>
+        <b id="rcArtTitle">Open Redcast for camera</b>
+        <span id="rcArtSub">This picture comes from Redcast.</span>
+      </div>
       <div class="msg" id="previewMsg">Loading preview...</div>
       <div class="live" id="previewDot"><i></i>LIVE</div>
     </div>
@@ -394,10 +403,10 @@ kbd{background:var(--surface-3);border:1px solid var(--line);border-bottom-width
         <section class="group">
           <h3>Video input</h3>
           <label class="field"><span>Picture source</span>
-            <select class="input" id="videoDevice"><option value="-1">IP camera snapshots (default)</option></select></label>
+            <select class="input" id="videoDevice"><option value="-1">IP camera snapshots (default)</option><option value="-2">Redcast's camera (shared)</option></select></label>
           <div class="vthumbs" id="vthumbs"></div>
           <button class="btn" id="scanVideo" type="button">Scan for camera inputs</button>
-          <p class="hint" id="videoHint" style="margin-top:8px">For smooth live video, plug the camera's HDMI/USB output into this computer (capture card) and choose it here. Leave it on IP snapshots to use the camera's own snapshot.</p>
+          <p class="hint" id="videoHint" style="margin-top:8px">For smooth live video, plug the camera's HDMI/USB output into this computer (capture card) and choose it here. Leave it on IP snapshots to use the camera's own snapshot. Using Redcast? Choose "Redcast's camera": a capture card can only be opened by one program, so Redcast keeps it and shares a live copy here.</p>
         </section>
 
         <section class="group">
@@ -513,7 +522,7 @@ async function loadSettings() {
       sceneCount: parseInt(d.sceneCount, 10) || 30, pageZoom,
       endEnabled: d.endEnabled !== false,
       endSteps: Array.isArray(d.endSteps) ? d.endSteps : [],
-      videoDevice: parseInt(d.videoDevice, 10) >= 0 ? parseInt(d.videoDevice, 10) : -1,
+      videoDevice: parseInt(d.videoDevice, 10) >= -2 ? parseInt(d.videoDevice, 10) : -1,
       sermonPreset: parseInt(d.sermonPreset, 10) > 0 ? parseInt(d.sermonPreset, 10) : 0,
     };
     deviceRetryAt = 0;
@@ -684,18 +693,18 @@ $("#settingsModal").addEventListener("pointerdown", (e) => { if (e.target.id ===
 let videoDevs = [], deviceRetryAt = 0;      // deviceRetryAt: after a failed picture, use the IP snapshot briefly, then try the input again
 function renderVideoPicker(selected) {
   const sel = $("#videoDevice"), box = $("#vthumbs");
-  let html = '<option value="-1">IP camera snapshots (default)</option>';
+  let html = '<option value="-1">IP camera snapshots (default)</option><option value="-2">Redcast\'s camera (shared)</option>';
   const known = new Set(videoDevs.map((d) => d.index));
   if (selected >= 0 && !known.has(selected)) html += `<option value="${selected}">Camera input ${selected} (saved)</option>`;
   videoDevs.forEach((d) => { html += `<option value="${d.index}">${d.label} (${d.width}x${d.height})</option>`; });
   sel.innerHTML = html; sel.value = String(selected);
   box.textContent = "";
-  if (!videoDevs.length) return;
   const mk = (value, inner, cls) => {
     const b = document.createElement("button"); b.type = "button"; b.className = "vthumb " + cls + (parseInt(sel.value, 10) === value ? " sel" : "");
     b.innerHTML = inner; b.addEventListener("click", () => { sel.value = String(value); renderVideoPicker(value); }); return b;
   };
   box.appendChild(mk(-1, "IP snapshots", "ip"));
+  box.appendChild(mk(-2, "Redcast's camera", "ip"));
   videoDevs.forEach((d) => box.appendChild(mk(d.index, `<img alt="" src="${d.thumb}"><span>${d.label}</span>`, "")));
 }
 $("#videoDevice").addEventListener("change", (e) => renderVideoPicker(parseInt(e.target.value, 10)));
@@ -1046,11 +1055,38 @@ window.addEventListener("resize", () => { if (panelOpen()) relayout(null); });
 
 /* ================= live preview ================= */
 let previewTimer = null, previewBusy = false, previewUrl = null, previewFails = 0;
-const previewWanted = () => panelOpen() && previewOn && !panel.classList.contains("tiny") && !document.hidden && (!!config.ip || config.videoDevice >= 0);
+const previewWanted = () => panelOpen() && previewOn && !panel.classList.contains("tiny") && !document.hidden && (!!config.ip || config.videoDevice !== -1);
 function setLive(cls, label) { const d = $("#previewDot"); d.className = "live " + cls; d.innerHTML = "<i></i>" + label; }
+/* Redcast's camera: smooth live video passed through from Redcast. If Redcast is closed (or its camera is off) one picture says so. */
+function stopRedcastStream() { const img = $("#livePreview"); if (img.dataset.rc) { img.removeAttribute("src"); delete img.dataset.rc; } }
+async function redcastTick() {
+  previewTimer = null;
+  if (!previewWanted()) { stopRedcastStream(); return; }
+  let st = "off";
+  try { st = (await (await fetch("/api/redcast/status", { cache: "no-store" })).json()).state || "off"; } catch (e) { st = "off"; }
+  if (!previewWanted()) { stopRedcastStream(); return; }
+  const img = $("#livePreview"), art = $("#redcastArt"), msg = $("#previewMsg");
+  msg.classList.add("hidden");
+  if (st === "live") {
+    art.classList.add("hidden");
+    if (!img.dataset.rc) { img.dataset.rc = "1"; img.onerror = () => { delete img.dataset.rc; }; img.src = "/api/redcast/stream?t=" + Date.now(); }
+    setLive("ok", "LIVE · REDCAST");
+  } else {
+    stopRedcastStream();
+    $("#rcArtTitle").textContent = st === "off" ? "Open Redcast for camera" : "Start the camera in Redcast";
+    $("#rcArtSub").textContent = st === "off" ? "This picture comes from Redcast." : "Redcast is open, but its camera is not on yet.";
+    art.classList.remove("hidden");
+    setLive("bad", "LIVE");
+  }
+  previewTimer = setTimeout(redcastTick, 1500);
+}
+setInterval(() => { if (config.videoDevice === -2 && !previewWanted()) stopRedcastStream(); }, 1500);
+
 async function previewTick() {
   previewTimer = null;
   if (!previewWanted()) return;
+  if (config.videoDevice === -2) { redcastTick(); return; }
+  $("#redcastArt").classList.add("hidden"); stopRedcastStream();
   previewBusy = true;
   // Use the camera input chosen in Settings. If it fails, show the IP snapshot for a few seconds, then try the input again.
   const useDevice = config.videoDevice >= 0 && (Date.now() >= deviceRetryAt || !config.ip);

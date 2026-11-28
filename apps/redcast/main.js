@@ -4,6 +4,7 @@ const { pathToFileURL } = require('url');
 const ytModule = require('./yt');
 const sermonModule = require('./sermon');
 const remoteModule = require('./remote');
+const camshareModule = require('./camshare');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -645,6 +646,12 @@ const remote = remoteModule.create({
   snapshot: () => askScreen('remote:snap', {}, 1500),
   call: async (op, args) => (await askScreen('remote:call', { op, args }, 20000)) || { ok: false, error: 'The church PC did not answer. Is Redcast open?' },
 });
+// Camera share for Redcam (this computer only): Redcast keeps the capture card and hands Redcam a small live copy.
+const camshare = camshareModule.create({
+  setWanted: (w) => send('camshare:want', !!w),
+  status: async () => (await askScreen('camshare:status', {}, 800)) || { camera: false },
+});
+ipcMain.on('camshare:frame', (e, dataUrl) => { const m = /^data:image\/jpeg;base64,(.+)$/.exec(String(dataUrl || '')); if (m) camshare.push(Buffer.from(m[1], 'base64')); });
 ipcMain.on('remote:setPin', (e, pin) => remote.setPin(pin));
 ipcMain.handle('remote:address', () => remote.address());
 ipcMain.handle('app:name', () => APP_NAME);
@@ -670,6 +677,7 @@ ipcMain.handle('logs:dir', () => logDir);
 app.whenReady().then(() => {
   sermon.listen();
   remote.listen();
+  camshare.listen();
   { // serve files from the media folder, and only from it
     protocol.handle('redcast-media', (request) => {
       try {

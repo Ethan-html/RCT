@@ -810,7 +810,23 @@ $('btnTech').onclick = () => {
     catch (e) { out = say('That did not work: ' + e.message); }
     window.api.remoteReply(m.id, out);
   });
-  // The PIN lives in Settings (Troubleshooting). A new one is made the first time, and the page is told whenever it changes.
+  // Camera share for Redcam: while Redcam is watching, send it a small live copy of the raw camera picture (about 15 a second).
+// When nobody is watching this does nothing at all.
+{
+  const cs = document.createElement('canvas'); cs.width = 640; cs.height = 360;
+  const cx = cs.getContext('2d');
+  let want = false, running = false;
+  const loop = () => {
+    if (!want) { running = false; return; }
+    try {
+      if (videoReady && video.videoWidth) { cx.drawImage(video, 0, 0, 640, 360); window.api.camShareFrame(cs.toDataURL('image/jpeg', 0.7)); }
+    } catch (e) { /* skip this picture */ }
+    setTimeout(loop, 66);
+  };
+  window.api.on('camshare:want', (w) => { want = !!w; if (want && !running) { running = true; loop(); } });
+  window.api.on('camshare:status', (m) => window.api.remoteReply(m.id, { camera: !!(videoReady && video.videoWidth) }));
+}
+// The PIN lives in Settings (Troubleshooting). A new one is made the first time, and the page is told whenever it changes.
   const pinBox = () => $('remotePin');
   let remotePin = ''; try { remotePin = localStorage.getItem('remotePin') || ''; } catch (e) { /* ignore */ }
   if (!/^\d{4}$/.test(remotePin)) { remotePin = String(1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem('remotePin', remotePin); } catch (e) { /* ignore */ } }

@@ -2,7 +2,7 @@
 
 Read this first. It says what the project is, who uses it, what the owner wants, and what the owner does NOT want. Update it as decisions are made. If a request conflicts with this file, ask before building.
 
-Last updated: 2026-11-28 (fifth pass: remote page grown into two tabs with a PIN, lower thirds, message, verse, videos and photos; fourth pass: 4.3 remote control page, first version, built on top of the third pass: 4.1 countdown-to-zero; END confirmation already existing; improvement 5 settings-to-file; improvement 3 auto reconnect / resume; 4.2 sermon clip)
+Last updated: 2026-11-28 (sixth pass: shared camera, Redcast keeps the capture card and gives Redcam a live copy; fifth pass: remote page grown into two tabs with a PIN, lower thirds, message, verse, videos and photos; fourth pass: 4.3 remote control page, first version, built on top of the third pass: 4.1 countdown-to-zero; END confirmation already existing; improvement 5 settings-to-file; improvement 3 auto reconnect / resume; 4.2 sermon clip)
 
 ---
 
@@ -117,6 +117,22 @@ One **web page** that combines, in a single place:
 
 so the owner can **control anything remotely** from one page.
 
+### 4.4 Shared camera: Redcast keeps the capture card, Redcam gets a live copy (BUILT 2026-11-28)
+
+**Why:** The church camera is HDMI to a USB capture card. A capture card can only be opened by ONE program, and the PC crashes if two try. Redcast needs the full picture and sound for the stream, so Redcast is the owner. Redcam only needs a small picture.
+
+**What was built:**
+- Redcast listens on `127.0.0.1:8767` (this PC only) with `GET /camera/status`, `GET /camera/stream` (live multipart JPEG, 640x360, about 15 pictures a second) and `GET /camera/frame.jpg`. Code: `apps/redcast/camshare.js`. The screen only makes pictures while someone is connected (`camshare:want`), so it costs nothing when Redcam is not looking. The 1080p stream path is not touched.
+- Redcam has a new Picture source value, **-2 = "Redcast's camera (shared)"** (Settings > Video input, and the Tracker page). `-1` is still IP camera snapshots (default); `0, 1, 2...` are cameras on this PC as before.
+- The Redcam preview shows smooth live video passed through from Redcast (`/api/redcast/stream`, also works on a phone). The tracker and scene thumbnails read the same share through `RedcastCap` in `tracker.py`, which pretends to be a camera input.
+- If Redcast is not open and that source is chosen, the preview shows one picture in Redcam's theme (the Redcast logo and **"Open Redcast for camera"**). If Redcast is open but its camera is off, the same picture says **"Start the camera in Redcast"**. It comes back to video by itself.
+
+**Not done (the owner said not to worry about it):** Redcam still scans and opens cameras on this PC when "Scan for camera inputs" is pressed or a PC camera is chosen. That can crash the capture card while Redcast has it. The safe habit: choose "Redcast's camera" and do not press Scan while Redcast is running. A later version could block the scan when Redcast is open.
+
+**Not tested on real hardware.** Tested here with fake pictures only: Redcast's server feeding Redcam's tracker input (about 15 pictures a second), the status route (live / camera off / Redcast closed) and the pass-through stream. Not tested: a real capture card, how smooth it looks on the church PC, or Redcam inside its Electron window.
+
+**Idea not built yet:** a "Stream camera" dropdown on the remote page that tells Redcast which camera to use (Redcast lists cameras without opening them, Redcam does not).
+
 ## 5. Things the owner does NOT want
 
 - No service plans, workshops, or anything that needs preparing ahead of time.
@@ -180,6 +196,7 @@ Raised earlier, still waiting on a yes or no. **Do not build without asking.**
   - If it gives up, or the operator presses STOP, it ends as before (broadcast ended, the old "stopped unexpectedly" banner on give-up).
   - If the app or its screen restarts mid-stream, Redcast saves a small note (`resumeStream`, refreshed every 10 seconds, saved to the settings file) and on the next start, within 3 minutes and with the camera ready, goes live again with the same broadcast and no questions. A normal close removes the note, so closing the app on purpose never resumes. If it cannot resume, the old "press START STREAM" banner shows.
   - Open question: the resume-after-restart window (3 minutes) is still my guess. Owner to confirm.
+- **Shared camera (4.4)**: Redcast `camshare.js` (started from `main.js` with `camshare.listen()`), port 8767, loopback only. The screen answers `camshare:status` (through the generic `remote:reply`) and, while `camshare:want` is true, sends a 640x360 JPEG from the raw `video` element about every 66 ms with `camShareFrame` (`app.js`). Redcam: `RedcastCap` and `_open_device(-2)` in `tracker.py` (the tracker loop treats `-1` as IP snapshots and anything else as a device), routes `/api/redcast/status` and `/api/redcast/stream` in `app.py`, `redcastTick()` and the `#redcastArt` picture in `index.html`. `videoDevice` is now clamped to `-2..31`.
 - **Remote control page (4.3), second version**: the page is built from `apps/redcast/remote.js` (written inline). Routes: `GET /` (public, just the page), `POST /remote/login` (PIN, sets an HttpOnly cookie that is a hash of the PIN and a per-run secret; per-IP lockout), then with the cookie only: `GET /remote/snapshot.jpg`, `GET /remote/state`, `POST /remote/do` {op, args} with ops state, clear, tech, card, message, verse, play, stopvideo (anything else refused). Every other path with a valid cookie is passed through to Redcam on `127.0.0.1:8080` (`/cam/` becomes `/`), because Redcam's page uses root paths like `/api/...`. The screen side is in `app.js` (the `OPS` table next to `remote:call`): it reuses `showCardNow`, `sendItemNow`, `addName`, `addVerse`, `followLiveVerse`, `playTarget`, `selectClip` + `goLive`, `stopPlayback` and clicks the real CLEAR ALL / TECH ERROR buttons. IPC: `remote:reply`, `remote:setPin`, `remote:address`; events `remote:snap`, `remote:call`. The PIN is `localStorage.remotePin`. Older notes follow: `apps/redcast/remote.js` (started from `main.js` with `remote.listen()` in `app.whenReady`). Listens on `0.0.0.0:8766` (all network cards, local network only, no internet, no password). Routes: `GET /` (the page, written inline in `remote.js`), `GET /snapshot.jpg` (asks the screen for a 640x360 JPEG of `liveCanvas` through `remote:snap` / `remote:frame`, 1.5 second time-out), `POST /cmd` with `clear` or `tech` only (anything else is refused). The screen handles `remote:cmd` in `app.js` by clicking the real CLEAR ALL / TECH ERROR buttons, so the behavior is identical to pressing them. The camera part is an iframe to `http://<same host>:8080/`; Redcam already listens on `0.0.0.0` (`app.run(host="0.0.0.0")`), so Redcam itself needed no change. If port 8766 is busy the page simply does not start (one line in the log). IPC added: `remote:frame`, `remote:address`; events `remote:snap`, `remote:cmd` in `preload.js`.
 - **Sermon clip (4.2)**:
   - Redcam (`apps/redcam/app.py`): new setting `sermonPreset` (0 = none), chosen in Redcam Settings under Camera as "Sermon scene". `notify_preset()` is called when a scene is recalled (UI) or the tracker switches scenes. It tells Redcast "start" when the sermon scene becomes current and "end" when any other scene does, by POST to `http://127.0.0.1:8765/sermon`. Joystick, zoom and focus never call it. `GET /api/sermon/state` lets Redcast check at stream start if the camera is already on the sermon scene.

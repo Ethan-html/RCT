@@ -204,8 +204,93 @@ else:  # pragma: no cover
     BACKEND = 0
 
 
+REDCAST_CAM_URL = "http://127.0.0.1:8767"     # Redcast (same computer) keeps the capture card and shares a small live copy
+REDCAST_INDEX = -2                               # the "Picture source" value that means "use Redcast's camera"
+
+
+class RedcastCap:
+    """Looks like a camera input to the tracker, but the pictures come from Redcast, which owns the capture card
+    (a capture card can only be opened by one program). Only a small stream is read, and only while this is in use."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._jpg, self._seq, self._got = None, 0, 0
+        self._alive, self._stop, self._resp = True, False, None
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        import requests
+        try:
+            self._resp = requests.get(REDCAST_CAM_URL + "/camera/stream", stream=True, timeout=(2, 6))
+            buf = b""
+            for chunk in self._resp.iter_content(chunk_size=32768):
+                if self._stop:
+                    break
+                buf += chunk
+                while True:                                       # parse: --boundary, headers, Content-Length, picture
+                    h = buf.find(b"\r\n\r\n")
+                    if h < 0:
+                        break
+                    m = re.search(rb"Content-Length: (\d+)", buf[:h], re.I)
+                    if not m:
+                        buf = buf[h + 4:]
+                        continue
+                    n = int(m.group(1))
+                    if len(buf) < h + 4 + n:
+                        break
+                    jpg, buf = buf[h + 4:h + 4 + n], buf[h + 4 + n:]
+                    with self._lock:
+                        self._jpg, self._seq = jpg, self._seq + 1
+        except Exception:
+            pass
+        self._alive = False
+
+    def isOpened(self):
+        return self._alive
+
+    def grab(self):                                               # wait briefly for a picture we have not used yet
+        t0 = time.time()
+        while self._alive and not self._stop and self._seq == self._got and time.time() - t0 < 0.2:
+            time.sleep(0.01)
+        if self._seq == self._got:
+            return False
+        self._got = self._seq
+        return True
+
+    def retrieve(self):
+        with self._lock:
+            jpg = self._jpg
+        if not jpg:
+            return False, None
+        frame = cv2.imdecode(np.frombuffer(jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
+        return (frame is not None), frame
+
+    def read(self):
+        return (self.retrieve() if self.grab() else (False, None))
+
+    def set(self, *_a):
+        return False
+
+    def release(self):
+        self._stop = True
+        self._alive = False
+        try:
+            if self._resp is not None:
+                self._resp.close()
+        except Exception:
+            pass
+
+
 def _open_device(index):
     """Open a camera / capture card. Returns a capture that has already delivered a frame, or None."""
+    if index == REDCAST_INDEX:
+        cap = RedcastCap()
+        for _ in range(40):                                  # up to ~2 s for the first picture
+            if cap.grab():
+                return cap
+            time.sleep(0.05)
+        cap.release()
+        return None
     for attempt in ("fast", "plain"):
         cap = None
         try:
@@ -597,11 +682,11 @@ class Engine:
     def _connect_device(self, gen, index):
         """Runs in the background so snapshots keep flowing while the device opens."""
         try:
-            self.video_note = f"Opening camera input {index}..."
+            self.video_note = "Connecting to Redcast's camera..." if index == REDCAST_INDEX else f"Opening camera input {index}..."
             with self._device_lock:
                 cap = _open_device(index)
             if cap is None:
-                self.video_note = f"Camera input {index} is not available. Using snapshots from the IP camera."
+                self.video_note = ("Redcast's camera is not on. Open Redcast and start the camera." if index == REDCAST_INDEX else f"Camera input {index} is not available. Using snapshots from the IP camera.")
                 return
             if gen != self._video_gen or not self._want():
                 cap.release()
@@ -610,7 +695,7 @@ class Engine:
                 old, self._pending = self._pending, (cap, index, gen)
             if old:
                 old[0].release()
-            self.video_note = f"Using camera input {index}"
+            self.video_note = "Using Redcast's camera" if index == REDCAST_INDEX else f"Using camera input {index}"
         except Exception as exc:
             self.video_note = f"Camera input error: {exc}"
         finally:
@@ -659,7 +744,7 @@ class Engine:
                     if dev != self._dev_wanted:
                         self._dev_wanted = dev
                         self._video_gen += 1
-                        if dev < 0:
+                        if dev == -1:
                             self.video_note = "Snapshots from the IP camera"
                 if gen != self._video_gen:                     # input changed: drop the old one, reconnect
                     gen = self._video_gen
@@ -668,7 +753,7 @@ class Engine:
                         cap, self._open_index = None, -1
                         self.source = "none"
                     retry_at = 0.0
-                if cap is None and self._dev_wanted >= 0:
+                if cap is None and self._dev_wanted != -1:
                     if now >= retry_at and not self._connecting:
                         self._start_connect(gen, self._dev_wanted)
                         retry_at = now + 12
@@ -949,7 +1034,7 @@ def init(app, resource_dir, data_dir, camera_get, get_settings, load_json, save_
             idx = int(p.get("index", -1))
         except (TypeError, ValueError):
             return fail("Invalid camera input")
-        idx = max(-1, min(31, idx))
+        idx = max(-2, min(31, idx))
         if settings_file is not None:
             cur = load_json(settings_file, {})
             cur["videoDevice"] = idx
