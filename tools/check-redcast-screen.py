@@ -92,7 +92,18 @@ with sync_playwright() as p:
                               ('next', 'web:slide', {'index': 2, 'total': 24, 'next': jpg}), ('last', 'web:slide', {'index': 23, 'total': 24, 'next': None}), ('failed', 'web:deck', {'state': 'failed', 'done': 0, 'total': 0})]:
             pg.evaluate("([e, a]) => window.__h[e](a)", [ev, arg]); pg.wait_for_timeout(150)
             seen.append((name, pg.evaluate("(() => { const b = document.querySelector('#webSlideBox .nextslide'); const img = b.querySelector('img'); return { shown: !b.hidden, num: b.querySelector('.nsnum').textContent, msg: b.querySelector('.nsmsg').style.display === 'none' ? '' : b.querySelector('.nsmsg').textContent, pic: img.style.display !== 'none' && img.complete && img.naturalWidth > 0, clipped: [...document.querySelectorAll('#paneWeb .cplay')].filter((e) => e.offsetParent && e.scrollHeight > e.clientHeight + 1).length }; })()")))
+        # while the rest of the deck is still being read, the picture that is already known must show
+        pg.evaluate("window.__h['web:deck']({state: 'scanning', done: 0, total: 0})"); pg.evaluate("window.__h['web:deck']({state: 'scanning', done: 3, total: 3})")
+        pg.evaluate("([e, a]) => window.__h[e](a)", ['web:slide', {'index': 1, 'total': 3, 'next': jpg}]); pg.wait_for_timeout(150)
+        while_reading = pg.evaluate("(() => { const b = document.querySelector('#webSlideBox .nextslide'); const img = b.querySelector('img'); return { num: b.querySelector('.nsnum').textContent, pic: img.style.display !== 'none' && img.complete && img.naturalWidth > 0, msg: b.querySelector('.nsmsg').style.display === 'none' }; })()")
+        check(while_reading['pic'] and while_reading['msg'] and while_reading['num'] == 'slide 3', f'Next slide picture at {w}x{h} shows while the deck is still being read ("slide 3")')
+        pg.evaluate("window.__h['web:slide']({index: 2, total: 3, next: null})"); pg.wait_for_timeout(100)
+        check(pg.evaluate("document.querySelector('#webSlideBox .nsmsg').textContent") == 'Reading the next slide...', f'and when the next one is not read yet it says so at {w}x{h}')
+        pg.evaluate("window.__h['web:deck']({state: 'ready', done: 24, total: 24})"); pg.evaluate("window.__h['web:slide']({index: 0, total: 24, next: null})")
         d = {n: v for n, v in seen}
+        pg.evaluate("window.__h['web:deck']({state: 'ready', done: 24, total: 24})"); pg.evaluate("([e, a]) => window.__h[e](a)", ['web:slide', {'index': 2, 'total': 24, 'next': jpg}]); pg.wait_for_timeout(150)
+        sz = pg.evaluate("(() => { const p = document.querySelector('#webSlideBox .nspic').getBoundingClientRect(), b = document.getElementById('webNext').getBoundingClientRect(); return { picW: Math.round(p.width), btnH: Math.round(b.height) }; })()")
+        check(sz['picW'] >= 210 and sz['btnH'] >= 40, f'preview picture is big enough ({sz["picW"]} px wide) and the slide buttons are large ({sz["btnH"]} px tall) at {w}x{h}')
         check(d['next']['pic'] and d['next']['num'] == '4 of 24' and d['last']['msg'] == 'This is the last slide' and d['reading']['msg'].startswith('Reading') and 'No next-slide' in d['failed']['msg'] and all(v['clipped'] == 0 and v['shown'] for v in d.values()),
               f'Next slide picture at {w}x{h}: reading, next picture ("4 of 24"), last slide and no-picture messages, nothing cut off')
         pg.close()

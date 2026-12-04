@@ -220,9 +220,11 @@ function webMake() {
 // picture on the Output is matched to those to find the current slide, and the next picture is sent to the screen. The second window is closed
 // as soon as the deck has been read, so it costs nothing while the service runs.
 const isSlidesUrl = (u) => /docs\.google\.com\/presentation\//i.test(u || '');
-const noHash = (u) => String(u || '').split('#')[0];
+// A deck is recognised by its id alone. Google changes the address (a slide number, a query) as you move through the slides, and that must never
+// look like a new deck.
+const deckKey = (u) => { const m = /docs\.google\.com\/presentation\/d\/(?:e\/)?([A-Za-z0-9_-]+)/i.exec(String(u || '')); return m ? m[1] : ''; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const deck = { url: '', entries: [], state: 'idle', done: 0, last: -1, token: 0 };
+const deck = { key: '', entries: [], state: 'idle', done: 0, last: -1, token: 0 };
 let peekWin = null, webLastImage = null, locateTimer = null;
 const deckTell = () => send('web:deck', { state: deck.state, done: deck.done, total: deck.entries.length });
 const sendSlide = (i) => { if (i < 0) { send('web:slide', null); return; } const n = deck.entries.length; send('web:slide', { index: i, total: n, next: i + 1 < n ? deck.entries[i + 1].thumb : null }); };
@@ -231,27 +233,30 @@ const thumbOf = (img) => img.resize({ width: 480, height: 270, quality: 'good' }
 function peekClose() { if (peekWin && !peekWin.isDestroyed()) peekWin.destroy(); peekWin = null; }
 function deckReset() {
   deck.token++; peekClose(); clearTimeout(locateTimer);
-  if (deck.state === 'idle' && !deck.url) return;
-  Object.assign(deck, { url: '', entries: [], state: 'idle', done: 0, last: -1 });
+  if (deck.state === 'idle' && !deck.key) return;
+  Object.assign(deck, { key: '', entries: [], state: 'idle', done: 0, last: -1 });
   deckTell(); sendSlide(-1);
 }
-function deckLocate() { // which slide is on the Output right now? (only when the deck has been read)
-  if (deck.state !== 'ready' || !webLastImage) return;
+function deckLocate() { // which slide is on the Output right now? Works on whatever has been read so far, so the next picture shows as early as possible
+  if (!deck.entries.length || (deck.state !== 'ready' && deck.state !== 'scanning') || !webLastImage) return;
   let i = -1;
-  try { i = slidedeck.locate(deck.entries, printOf(webLastImage), deck.last); } catch (e) { return; }
-  if (i < 0 || i === deck.last) return; // not sure, or no change: leave what is shown
-  deck.last = i; sendSlide(i);
+  try { i = slidedeck.locate(deck.entries, printOf(webLastImage), deck.last, deck.state === 'scanning' ? slidedeck.STRICT : slidedeck.ACCEPT); } catch (e) { return; } // still reading: only an almost exact match, so a look-alike slide that was read earlier is not mistaken for this one
+  if (i < 0) return; // not sure: leave what is shown
+  const grown = i + 1 < deck.entries.length && i === deck.last && deck.sentNext === false; // the slide after this one has just been read
+  if (i === deck.last && !grown) return;
+  deck.last = i; deck.sentNext = i + 1 < deck.entries.length; sendSlide(i);
 }
 function deckMaybe() { // a page finished loading: read it if it is a slideshow we have not read yet
   const u = webWin && !webWin.isDestroyed() ? webWin.webContents.getURL() : '';
   if (!isSlidesUrl(u)) { if (deck.state !== 'idle') deckReset(); return; }
-  if (noHash(u) === deck.url) return;
+  if (deckKey(u) === deck.key) return; // the same deck (even if its address changed because the slide changed): nothing to do
   deckScan(u);
 }
 async function deckScan(url) {
   const token = ++deck.token;
   peekClose();
-  Object.assign(deck, { url: noHash(url), entries: [], state: 'scanning', done: 0, last: -1 }); deckTell(); sendSlide(-1);
+  const entries = [];
+  Object.assign(deck, { key: deckKey(url), entries, state: 'scanning', done: 0, last: -1, sentNext: false }); deckTell(); sendSlide(-1);
   let win = null;
   try {
     win = new BrowserWindow({ show: false, width: WEB_W, height: WEB_H, useContentSize: true, frame: false, backgroundColor: '#000000',
@@ -278,14 +283,15 @@ async function deckScan(url) {
       capture: async () => ({ fp: printOf(img), thumb: thumbOf(img) }),
     };
     await press('Home'); await driver.settle(); // start from the first slide
-    const entries = await slidedeck.walk(driver, { cancelled: () => token !== deck.token, onProgress: (n) => { if (token === deck.token) { deck.done = n; deckTell(); } } });
+    // the list fills up as the deck is read; the next-slide picture is shown as soon as the slide after the current one is known
+    await slidedeck.walk(driver, { entries, cancelled: () => token !== deck.token, onProgress: (n) => { if (token === deck.token) { deck.done = n; deckTell(); deckLocate(); } } });
     if (token !== deck.token) return;
     if (!entries.length) throw new Error('no slides were found');
-    deck.entries = entries; deck.state = 'ready'; deck.done = entries.length; deck.last = -1;
+    deck.state = 'ready'; deck.done = entries.length;
     deckTell(); send('ffmpeg:log', `Slideshow read: ${entries.length} different slide pictures`);
-    deckLocate(); // we already know what is on the Output
+    if (deck.last >= 0) { deck.sentNext = deck.last + 1 < entries.length; sendSlide(deck.last); } else deckLocate(); // tell the screen the final count, and whether this is the last slide
   } catch (e) {
-    if (token === deck.token) { deck.state = 'failed'; deck.entries = []; deckTell(); send('ffmpeg:log', 'Next-slide preview not available: ' + e.message); }
+    if (token === deck.token) { deck.state = deck.entries.length > 1 ? 'ready' : 'failed'; if (deck.state === 'failed') deck.entries = []; deckTell(); send('ffmpeg:log', (deck.state === 'ready' ? 'Slideshow only partly read (' + deck.entries.length + ' slides): ' : 'Next-slide preview not available: ') + e.message); }
   } finally { if (token === deck.token || peekWin === win) peekClose(); }
 }
 ipcMain.on('web:rescan', () => { const u = webWin && !webWin.isDestroyed() ? webWin.webContents.getURL() : ''; if (isSlidesUrl(u)) deckScan(u); }); // after the slides were edited

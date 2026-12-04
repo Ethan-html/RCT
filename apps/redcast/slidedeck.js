@@ -7,8 +7,9 @@
 
 const FP_W = 64, FP_H = 36;      // a fingerprint is the picture shrunk to 64 x 36 grey squares
 const SAME = 0.002;              // two pictures this close (0.2% different) are the same slide
-const ACCEPT = 0.012;            // the Output has to be within 1.2% of a slide picture to count as being on it
-const FAR_OK = 0.006;            // a jump to a slide that is not next to the last one is only believed if the match is nearly exact (not a half-faded picture)
+const ACCEPT = 0.005;            // the Output has to be within 0.5% of a slide picture to count as being on it (the same slide is 0.0% different; the closest look-alike slides are about 0.6% apart)
+const STRICT = 0.002;            // while the deck is still being read the slide on the Output may not have been read yet, so only an almost exact match is believed
+const FAR_OK = 0.003;            // a jump to a slide that is not next to the last one is only believed if the match is nearly exact (a half-faded picture is 1.5% or more away)
 const TIE = 0.003;               // slides this close to the best match are treated as equally good (then we stay near where we were)
 
 // bgra: pixels as Blue, Green, Red, Alpha bytes (what Electron gives). If the picture is not already 64 x 36 it is shrunk here.
@@ -42,10 +43,11 @@ function distance(a, b) { // 0 = identical, 1 = completely different
 // Stops when the Right arrow stops changing anything (the last slide). Slides that look exactly alike count once.
 async function walk(driver, opts = {}) {
   const maxSteps = opts.maxSteps || 300, enoughSame = opts.enoughSame || 3;
-  const entries = [];
+  const entries = opts.entries || []; // the caller can hand in the list, so what is known so far can be used while the walk goes on
   await driver.settle();
   let cur = await driver.capture();
   entries.push(cur);
+  if (opts.onProgress) opts.onProgress(entries.length);
   let same = 0;
   for (let i = 0; i < maxSteps; i++) {
     if (opts.cancelled && opts.cancelled()) return entries;
@@ -61,11 +63,11 @@ async function walk(driver, opts = {}) {
 
 // Finds which slide a picture is. Returns the index, or -1 when it does not look like any slide (a transition, a different page).
 // When several slides look alike it chooses the one nearest to where we were last.
-function locate(entries, fp, last) {
+function locate(entries, fp, last, accept = ACCEPT) {
   if (!entries.length) return -1;
   const d = entries.map((e) => distance(e.fp, fp));
   const best = Math.min(...d);
-  if (best > ACCEPT) return -1;
+  if (best > accept) return -1;
   let pick = -1, gap = Infinity;
   d.forEach((v, i) => {
     if (v > best + TIE) return;
@@ -76,4 +78,4 @@ function locate(entries, fp, last) {
   return pick;
 }
 
-module.exports = { fingerprintFromBitmap, distance, walk, locate, FP_W, FP_H, SAME, ACCEPT, FAR_OK, TIE };
+module.exports = { fingerprintFromBitmap, distance, walk, locate, FP_W, FP_H, SAME, ACCEPT, STRICT, FAR_OK, TIE };

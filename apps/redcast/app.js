@@ -2179,15 +2179,17 @@ function setNextPicture(buf) {
   if (buf) nextSlide.url = URL.createObjectURL(new Blob([new Uint8Array(buf)], { type: 'image/jpeg' })); // the bytes of a small JPEG
 }
 function renderNextSlide() {
-  const s = nextSlide;
+  // The picture is shown as soon as it is known, even while the rest of the deck is still being read in the background.
+  const s = nextSlide, reading = s.state === 'scanning';
   let msg = '', num = '';
-  if (s.state === 'scanning') msg = s.done > 1 ? `Reading the slides... ${s.done}` : 'Reading the slides...';
-  else if (s.state === 'failed') msg = 'No next-slide picture for this page';
-  else if (s.state === 'ready') { if (s.index < 0) msg = 'Finding where you are...'; else if (!s.has) msg = 'This is the last slide'; else num = `${s.index + 2} of ${s.total}`; }
+  if (s.state === 'failed') msg = 'No next-slide picture for this page';
+  else if (s.index >= 0 && s.has) num = reading ? `slide ${s.index + 2}` : `${s.index + 2} of ${s.total}`;
+  else if (s.index >= 0) msg = reading ? 'Reading the next slide...' : 'This is the last slide';
+  else msg = reading ? (s.done > 1 ? `Reading the slides... ${s.done}` : 'Reading the slides...') : 'Finding where you are...';
   document.querySelectorAll('.nextslide').forEach((box) => {
     box.hidden = s.state === 'idle';
     const img = box.querySelector('img'), m = box.querySelector('.nsmsg');
-    const showImg = s.state === 'ready' && s.index >= 0 && s.has;
+    const showImg = s.state !== 'failed' && s.index >= 0 && s.has;
     if (showImg && img.src !== s.url) img.src = s.url;
     img.style.display = showImg ? '' : 'none';
     m.style.display = msg ? '' : 'none'; m.textContent = msg;
@@ -2197,12 +2199,12 @@ function renderNextSlide() {
 document.querySelectorAll('.nextslide .nsre').forEach((b) => { b.onclick = () => window.api.webRescan(); });
 window.api.on('web:deck', (d) => {
   nextSlide.state = d.state; nextSlide.done = d.done || 0; nextSlide.total = d.total || 0;
-  if (d.state !== 'ready') { nextSlide.index = -1; setNextPicture(null); }
+  if (d.state === 'idle' || d.state === 'failed' || (d.state === 'scanning' && !d.done)) { nextSlide.index = -1; setNextPicture(null); } // a new read starts from nothing; progress keeps what is known
   renderNextSlide();
 });
 window.api.on('web:slide', (m) => {
   if (!m) { nextSlide.index = -1; setNextPicture(null); }
-  else { nextSlide.index = m.index; nextSlide.total = m.total; setNextPicture(m.next); }
+  else { nextSlide.index = m.index; setNextPicture(m.next); } // the total comes from the deck's own events, so it is never out of date
   renderNextSlide();
 });
 let webAutoTimer = null;

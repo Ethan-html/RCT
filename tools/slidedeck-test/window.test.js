@@ -42,7 +42,8 @@ const events = (ch) => sent.filter((e) => e[0] === ch).map((e) => e[1]);
   const prog = events('web:deck').filter((d) => d.state === 'scanning').map((d) => d.done);
   ok(prog.length >= 5 && prog.every((v, i) => i === 0 || v >= prog[i - 1]), `progress was reported while reading (${prog.join(', ')})`);
   const s1 = events('web:slide').filter(Boolean);
-  ok(s1.length === 1 && s1[0].index === 0 && s1[0].total === 9 && s1[0].next.toString() === 'jpeg-of-slide-1', 'right after reading, it knew the Output was on slide 1 and sent the picture of slide 2');
+  const s1last = s1[s1.length - 1];
+  ok(s1.length >= 1 && s1.every((m) => m.index === 0) && s1last.total === 9 && s1last.next.toString() === 'jpeg-of-slide-1', 'it knew the Output was on slide 1 and showed the picture of slide 2 (it was shown as soon as slide 2 was read, then kept)');
   // 2. the operator moves on; the Output settles on other slides (pictures recorded from a fresh page)
   const fresh = (k) => ({ idx: 0, resize: ({ width, height }) => ({ getSize: () => ({ width, height }), toBitmap: () => Buffer.from(F.fresh.find((f) => f[0] === k)[1], 'hex'), toJPEG: () => Buffer.alloc(1) }) });
   const walk = [[2, 2], [3, 3], [5, 5], [7, 6], [8, 7], [9, 8]];       // [slide on the Output, expected index]
@@ -53,9 +54,28 @@ const events = (ch) => sent.filter((e) => e[0] === ch).map((e) => e[1]);
   ok(events('web:slide').length === before, 'an in-between picture sends nothing (keeps showing what it had)');
   // 4. the same page loads again: not read twice
   const n = created.length; api.deckMaybe(); ok(created.length === n, 'the same slideshow is not read again');
+  // 4b. Google changes the address as the slides change (a slide number in the query or after the #, even a different kind of link to the same deck)
+  const same = ['https://docs.google.com/presentation/d/ABC/embed?start=false&loop=false&slide=id.p3', 'https://docs.google.com/presentation/d/ABC/embed?start=false#slide=id.g8e2', 'https://docs.google.com/presentation/d/ABC/preview?slide=id.p9', 'https://docs.google.com/presentation/d/ABC/edit#slide=id.p1'];
+  let reread = 0; const tellsBefore = events('web:deck').length;
+  for (const u of same) { mainWin.webContents.getURL = () => u; api.deckMaybe(); if (created.length !== n || api.deck.state !== 'ready') reread++; }
+  ok(reread === 0 && events('web:deck').length === tellsBefore, 'moving through the slides (the address changing each time) never reads the deck again, and never blanks the preview');
+  mainWin.webContents.getURL = () => 'https://docs.google.com/presentation/d/ABC/embed?start=false';
   // 5. the operator loads something that is not slides
   mainWin.webContents.getURL = () => 'https://example.com/page'; api.deckMaybe();
   ok(api.deck.state === 'idle' && events('web:slide').slice(-1)[0] === null, 'a normal web page clears the preview');
+  // 5b. the next picture must show while the rest of the deck is still being read (here the Output is already on slide 5 of 10)
+  api.deckReset(); const startAt = sent.length; created.length = 0;
+  mainWin.webContents.getURL = () => 'https://docs.google.com/presentation/d/PART/embed?start=false'; api.setImage(fresh(4)); api.deckMaybe();
+  const t5 = Date.now(); while (api.deck.state !== 'ready' && Date.now() - t5 < 25000) await sleep(100);
+  const log5 = sent.slice(startAt); const firstNext = log5.findIndex((e) => e[0] === 'web:slide' && e[1] && e[1].next), readyAt = log5.findIndex((e) => e[0] === 'web:deck' && e[1].state === 'ready');
+  const stillReading = log5.slice(0, firstNext).filter((e) => e[0] === 'web:deck').slice(-1)[0];
+  ok(firstNext >= 0 && readyAt > firstNext && stillReading && stillReading[1].state === 'scanning', 'the next picture was sent while the deck was still being read, long before it was finished');
+  const slides5 = log5.filter((e) => e[0] === 'web:slide' && e[1]).map((e) => e[1]);
+  const withNext5 = slides5.filter((m) => m.next);
+  ok(slides5.length >= 1 && slides5.every((m) => m.index === 4) && withNext5.length >= 1 && withNext5[0].next.toString() === 'jpeg-of-slide-5', `it only ever said the Output was on slide 5 (never a look-alike lyric slide read earlier: ${[...new Set(slides5.map((m) => m.index + 1))].join(',')}), and showed slide 6 next`);
+  const nullBeforeNext = log5.slice(0, firstNext).filter((e) => e[0] === 'web:slide' && e[1] && e[1].next === null).length;
+  console.log(`      (the Output was on a slide the reader had only just reached: it first said "no next yet" ${nullBeforeNext} time(s), then sent the picture)`);
+  mainWin.webContents.getURL = () => 'https://docs.google.com/presentation/d/ABC/embed?start=false'; api.deckReset();
   // 6. a deck that will not load
   mode = 'fail'; mainWin.webContents.getURL = () => 'https://docs.google.com/presentation/d/BAD/embed?start=false'; api.deckMaybe();
   const t1 = Date.now(); while (api.deck.state === 'scanning' && Date.now() - t1 < 5000) await sleep(50);
@@ -70,6 +90,6 @@ const events = (ch) => sent.filter((e) => e[0] === ch).map((e) => e[1]);
   api.deckReset(); mainWin.webContents.getURL = () => 'https://docs.google.com/presentation/d/ONE/embed'; api.deckMaybe(); await sleep(300);
   const firstWin = created[created.length - 1]; mainWin.webContents.getURL = () => 'https://docs.google.com/presentation/d/TWO/embed'; api.deckMaybe();
   const t3 = Date.now(); while (api.deck.state !== 'ready' && Date.now() - t3 < 25000) await sleep(100);
-  ok(firstWin.destroyed && api.deck.state === 'ready' && api.deck.url.endsWith('/TWO/embed'), 'loading another deck half way through stops the first read; only the new deck is kept');
+  ok(firstWin.destroyed && api.deck.state === 'ready' && api.deck.key === 'TWO', 'loading another deck half way through stops the first read; only the new deck is kept');
   process.exit(bad ? 1 : 0);
 })();
