@@ -5,9 +5,12 @@ const ytModule = require('./yt');
 const sermonModule = require('./sermon');
 const remoteModule = require('./remote');
 const camshareModule = require('./camshare');
+const biblesModule = require('./bibles');
+const slidedeck = require('./slidedeck');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 
 const APP_NAME = (require('./package.json').productName || 'Redcast');
@@ -78,6 +81,8 @@ function createMainWindow() {
   });
   mainWin.setMenuBarVisibility(false);
   mainWin.loadFile('index.html');
+  mainWin.webContents.on('dom-ready', () => tell({ cmd: 'progress', pct: 15, text: 'Loading the screen' }));
+  mainWin.webContents.on('did-finish-load', () => tell({ cmd: 'progress', pct: 25, text: 'Starting Redcast' }));
   // Crash recovery: if the screen process dies, stop ffmpeg, reload the screen, and tell the person.
   mainWin.webContents.on('render-process-gone', () => {
     killFfmpeg();
@@ -179,6 +184,7 @@ function webFlush() {
   try { const sz = img.getSize(), cs = webWin.getContentSize(); send('web:frame', { buf: img.toJPEG(85), w: sz.width, h: sz.height, cw: cs[0], ch: cs[1] }); } catch (e) { /* skip this frame */ }
 }
 function webDestroy() {
+  deckReset();
   if (webTimer) { clearTimeout(webTimer); webTimer = null; }
   webPending = null;
   if (webWin && !webWin.isDestroyed()) webWin.destroy();
@@ -195,17 +201,94 @@ function webMake() {
   wc.setAudioMuted(true); // the page's own sound is not sent anywhere
   wc.session.setPermissionRequestHandler((w, p, cb) => cb(false));
   wc.session.on('will-download', (ev) => ev.preventDefault());
-  wc.on('paint', (ev, dirty, image) => { webPending = image; if (!webTimer) webTimer = setTimeout(webFlush, Math.max(0, 40 - (Date.now() - webLast))); });
+  wc.on('paint', (ev, dirty, image) => {
+    webPending = image; if (!webTimer) webTimer = setTimeout(webFlush, Math.max(0, 40 - (Date.now() - webLast)));
+    webLastImage = image; if (deck.state === 'ready') { clearTimeout(locateTimer); locateTimer = setTimeout(deckLocate, 450); } // once the picture has stopped changing, work out which slide it is
+  });
   wc.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) wc.loadURL(url); return { action: 'deny' }; }); // new windows open in the same page
   wc.on('dom-ready', () => { wc.insertCSS('html { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }').catch(() => {}); }); // no scroll bar in the picture; scrolling still works
   wc.on('did-start-loading', () => { webState = Object.assign({}, webState, { loading: true, error: '' }); webTell(); });
-  wc.on('did-stop-loading', () => { webState = Object.assign({}, webState, { loading: false, url: wc.getURL(), title: wc.getTitle() }); webTell(); });
+  wc.on('did-stop-loading', () => { webState = Object.assign({}, webState, { loading: false, url: wc.getURL(), title: wc.getTitle() }); webTell(); deckMaybe(); });
   wc.on('did-navigate', (e, url) => { webState = Object.assign({}, webState, { url }); webTell(); });
   wc.on('did-navigate-in-page', (e, url) => { webState = Object.assign({}, webState, { url }); webTell(); });
   wc.on('page-title-updated', (e, title) => { webState = Object.assign({}, webState, { title }); webTell(); });
   wc.on('did-fail-load', (e, code, desc, url, isMain) => { if (isMain && code !== -3) { webState = Object.assign({}, webState, { loading: false, error: desc || 'The page did not load' }); webTell(); } });
   webWin.on('closed', () => { webWin = null; webState = { url: '', title: '', loading: false, error: '' }; webTell(); });
 }
+// ---------- Next-slide preview (see slidedeck.js) ----------
+// When the page is a Google Slides deck, a second hidden window steps through it once and keeps a small picture of every slide. Afterwards the
+// picture on the Output is matched to those to find the current slide, and the next picture is sent to the screen. The second window is closed
+// as soon as the deck has been read, so it costs nothing while the service runs.
+const isSlidesUrl = (u) => /docs\.google\.com\/presentation\//i.test(u || '');
+const noHash = (u) => String(u || '').split('#')[0];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const deck = { url: '', entries: [], state: 'idle', done: 0, last: -1, token: 0 };
+let peekWin = null, webLastImage = null, locateTimer = null;
+const deckTell = () => send('web:deck', { state: deck.state, done: deck.done, total: deck.entries.length });
+const sendSlide = (i) => { if (i < 0) { send('web:slide', null); return; } const n = deck.entries.length; send('web:slide', { index: i, total: n, next: i + 1 < n ? deck.entries[i + 1].thumb : null }); };
+function printOf(img) { const r = img.resize({ width: slidedeck.FP_W, height: slidedeck.FP_H, quality: 'good' }), sz = r.getSize(); return slidedeck.fingerprintFromBitmap(r.toBitmap(), sz.width, sz.height); }
+const thumbOf = (img) => img.resize({ width: 480, height: 270, quality: 'good' }).toJPEG(72);
+function peekClose() { if (peekWin && !peekWin.isDestroyed()) peekWin.destroy(); peekWin = null; }
+function deckReset() {
+  deck.token++; peekClose(); clearTimeout(locateTimer);
+  if (deck.state === 'idle' && !deck.url) return;
+  Object.assign(deck, { url: '', entries: [], state: 'idle', done: 0, last: -1 });
+  deckTell(); sendSlide(-1);
+}
+function deckLocate() { // which slide is on the Output right now? (only when the deck has been read)
+  if (deck.state !== 'ready' || !webLastImage) return;
+  let i = -1;
+  try { i = slidedeck.locate(deck.entries, printOf(webLastImage), deck.last); } catch (e) { return; }
+  if (i < 0 || i === deck.last) return; // not sure, or no change: leave what is shown
+  deck.last = i; sendSlide(i);
+}
+function deckMaybe() { // a page finished loading: read it if it is a slideshow we have not read yet
+  const u = webWin && !webWin.isDestroyed() ? webWin.webContents.getURL() : '';
+  if (!isSlidesUrl(u)) { if (deck.state !== 'idle') deckReset(); return; }
+  if (noHash(u) === deck.url) return;
+  deckScan(u);
+}
+async function deckScan(url) {
+  const token = ++deck.token;
+  peekClose();
+  Object.assign(deck, { url: noHash(url), entries: [], state: 'scanning', done: 0, last: -1 }); deckTell(); sendSlide(-1);
+  let win = null;
+  try {
+    win = new BrowserWindow({ show: false, width: WEB_W, height: WEB_H, useContentSize: true, frame: false, backgroundColor: '#000000',
+      webPreferences: { offscreen: true, partition: 'persist:redcast-web', sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+    peekWin = win;
+    const wc = win.webContents;
+    win.setContentSize(WEB_W, WEB_H); wc.setFrameRate(15); wc.setAudioMuted(true);
+    wc.session.setPermissionRequestHandler((w, p, cb) => cb(false));
+    let img = null, paintAt = 0, pressedAt = 0;
+    wc.on('paint', (ev, dirty, image) => { img = image; paintAt = Date.now(); });
+    await Promise.race([
+      new Promise((res, rej) => { wc.once('did-stop-loading', res); wc.once('did-fail-load', (e, c, d, u, isMain) => { if (isMain && c !== -3) rej(new Error(d || 'the page did not load')); }); wc.loadURL(url).catch(() => {}); }),
+      sleep(25000).then(() => { throw new Error('the page took too long to load'); }),
+    ]);
+    await sleep(1200);
+    const press = async (k) => { if (win.isDestroyed()) return; wc.focus(); wc.sendInputEvent({ type: 'keyDown', keyCode: k }); await sleep(40); wc.sendInputEvent({ type: 'keyUp', keyCode: k }); pressedAt = Date.now(); };
+    const driver = {
+      press,
+      settle: async () => {
+        const t0 = Date.now(); while (!img && Date.now() - t0 < 5000) await sleep(80);
+        const tw = Date.now(); while (paintAt < pressedAt && Date.now() - tw < 900) await sleep(40);   // a key that changes nothing never repaints: give up waiting
+        const tq = Date.now(); while (Date.now() - paintAt < 350 && Date.now() - tq < 3000) await sleep(40); // then wait until it has stopped drawing
+      },
+      capture: async () => ({ fp: printOf(img), thumb: thumbOf(img) }),
+    };
+    await press('Home'); await driver.settle(); // start from the first slide
+    const entries = await slidedeck.walk(driver, { cancelled: () => token !== deck.token, onProgress: (n) => { if (token === deck.token) { deck.done = n; deckTell(); } } });
+    if (token !== deck.token) return;
+    if (!entries.length) throw new Error('no slides were found');
+    deck.entries = entries; deck.state = 'ready'; deck.done = entries.length; deck.last = -1;
+    deckTell(); send('ffmpeg:log', `Slideshow read: ${entries.length} different slide pictures`);
+    deckLocate(); // we already know what is on the Output
+  } catch (e) {
+    if (token === deck.token) { deck.state = 'failed'; deck.entries = []; deckTell(); send('ffmpeg:log', 'Next-slide preview not available: ' + e.message); }
+  } finally { if (token === deck.token || peekWin === win) peekClose(); }
+}
+ipcMain.on('web:rescan', () => { const u = webWin && !webWin.isDestroyed() ? webWin.webContents.getURL() : ''; if (isSlidesUrl(u)) deckScan(u); }); // after the slides were edited
 ipcMain.handle('web:open', (e, raw) => {
   let u;
   try { raw = String(raw || '').trim(); u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : 'https://' + raw); } catch (err) { return { ok: false, error: 'That does not look like a web address.' }; }
@@ -505,11 +588,13 @@ ipcMain.handle('stream:start', (e, o) => {
   });
   proc.on('exit', (code, signal) => {
     sermon.segmentEnd();
+    if (recording) activeRecs.delete(recording);
     ffStats.running = false;
     if (ff === proc) ff = null;
     if (ffLogStream) { ffLogStream.end(); ffLogStream = null; }
     send('stream:ended', { code, signal });
   });
+  if (recording) { pendingAdd(recording); activeRecs.add(recording); }
   if (folder && recording) { sermon.begin(folder); sermon.segmentStart(recording); }
   return { ok: true, exe, display, encoder: o.encoder, recording: recording || '', folder };
 });
@@ -564,12 +649,39 @@ ipcMain.handle('yt:signIn', wrap(async () => yt.signIn()));
 ipcMain.handle('yt:signOut', wrap(async () => yt.signOut()));
 ipcMain.handle('yt:prepare', wrap(async (tpl) => yt.prepare(tpl)));
 ipcMain.handle('yt:end', wrap(async (id) => ({ ended: await yt.end(id) })));
+ipcMain.handle('yt:viewers', async (e, id) => { try { return { ok: true, viewers: await yt.viewers(id) }; } catch (err) { return { ok: false }; } });
+// Redcast gets the capture card first. If Redcam (same computer) is holding it, ask Redcam to let go.
+ipcMain.handle('cam:release', () => new Promise((resolve) => {
+  try {
+    const req = http.request({ host: '127.0.0.1', port: 8080, path: '/api/video/release', method: 'POST', timeout: 1500 }, (res) => {
+      let b = ''; res.on('data', (d) => { b += d; });
+      res.on('end', () => { try { resolve({ released: !!JSON.parse(b).released }); } catch (err) { resolve({ released: false }); } });
+    });
+    req.on('error', () => resolve({ released: false })); req.on('timeout', () => req.destroy()); req.end();
+  } catch (err) { resolve({ released: false }); }
+}));
 ipcMain.handle('yt:expand', (e, text) => ytModule.expandTemplate(text, new Date()));
 
+// Bible translations that were imported live on this computer (not in the program), so verses work without internet.
+const bibles = biblesModule.create(() => path.join(app.getPath('userData'), 'bibles'));
+ipcMain.handle('bibles:list', wrap(async () => ({ translations: bibles.list() })));
+ipcMain.handle('bibles:download', wrap(async (id) => { // one translation, straight from the public GitHub repository
+  const r = await bibles.download(id, (p) => send('bibles:progress', p));
+  send('ffmpeg:log', `Bible translation downloaded: ${r.id}`);
+  return r;
+}));
+ipcMain.handle('bibles:import', wrap(async () => {
+  const r = await dialog.showOpenDialog(mainWin, { title: 'Choose the folder with the Bible files (the bible-database folder)', defaultPath: app.getPath('downloads'), properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  const out = await bibles.importFrom(r.filePaths[0], (p) => send('bibles:progress', p));
+  send('ffmpeg:log', `Bible translations: ${out.added.length} added${out.skipped.length ? ', ' + out.skipped.length + ' skipped' : ''}`);
+  return { canceled: false, ...out };
+}));
 ipcMain.handle('bible:fetch', wrap(async (ref, trans) => {
   const q = String(ref || '').trim();
   if (!q) throw new Error('Type a verse first, like John 3:16.');
   const t = /^[a-z0-9-]+$/i.test(trans || '') ? trans.toLowerCase() : 'kjv';
+  if (bibles.has(t)) return bibles.fetchPassage(q, t); // an imported translation: instant, and works offline
   const url = 'https://bible-api.com/' + encodeURIComponent(q).replace(/%20/g, '+').replace(/%3A/gi, ':').replace(/%2C/gi, ',') + '?translation=' + t;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
@@ -624,12 +736,79 @@ const joinRecordings = (files) => new Promise((resolve) => {
     });
   } catch (err) { resolve({ ok: false, file: '' }); }
 });
-// When a stream is over: join the pieces (if the connection dropped), then cut the sermon out of the full recording.
+// What an MP4 file looks like inside. A crash-safe recording is made of small "moof" pieces and has no index in front;
+// a finished one has its index ("moov") before the picture data ("mdat"). Only the first few boxes are read, so this is instant.
+function mp4Layout(file) {
+  const out = { moov: -1, mdat: -1, moof: false, ok: false };
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size, b = Buffer.alloc(16);
+    let pos = 0, n = 0;
+    while (pos + 8 <= size && n++ < 5000) {
+      fs.readSync(fd, b, 0, 16, pos);
+      let len = b.readUInt32BE(0);
+      const type = b.toString('latin1', 4, 8);
+      if (len === 1) len = Number(b.readBigUInt64BE(8)); else if (len === 0) len = size - pos;
+      if (type === 'moov' && out.moov < 0) out.moov = pos;
+      if (type === 'mdat' && out.mdat < 0) out.mdat = pos;
+      if (type === 'moof') { out.moof = true; break; }
+      if (len < 8) break;
+      pos += len;
+    }
+    out.ok = true;
+  } catch (err) { /* unreadable */ } finally { if (fd !== undefined) { try { fs.closeSync(fd); } catch (err) { /* ignore */ } } }
+  return out;
+}
+const isFragmentedMp4 = (f) => { const l = mp4Layout(f); return l.ok && l.moof; };
+const isIndexedMp4 = (f) => { const l = mp4Layout(f); return l.ok && !l.moof && l.moov >= 0 && l.mdat >= 0 && l.moov < l.mdat; };
+
+// Recordings that are still being written are listed in a small file. If Redcast is closed or crashes in the middle of a stream,
+// the next start finds the list, repairs those recordings (so they can be skipped through) and says so. A normal finish clears the list.
+const pendingFile = () => path.join(app.getPath('userData'), 'recordings-pending.json');
+const readPending = () => { try { const j = JSON.parse(fs.readFileSync(pendingFile(), 'utf8')); return Array.isArray(j) ? j.filter((x) => typeof x === 'string') : []; } catch (err) { return []; } };
+const writePending = (list) => { try { fs.writeFileSync(pendingFile(), JSON.stringify([...new Set(list)])); } catch (err) { /* best effort */ } };
+const pendingAdd = (f) => writePending(readPending().concat(f));
+const pendingRemove = (list) => { const rm = new Set((list || []).filter(Boolean)); writePending(readPending().filter((x) => !rm.has(x))); };
+const activeRecs = new Set();
+
+// While recording, the file is written in small pieces so it survives a crash (a "fragmented" MP4). Many players cannot skip through
+// such a file or show its length. So when the stream is over the file is copied once into a normal indexed MP4 (no re-encoding, so the
+// picture and sound are untouched). The original is only replaced after the new file was made and checked; otherwise it is kept as it is.
+const reindexRecording = (file) => new Promise((resolve) => {
+  try {
+    if (!file || !/\.mp4$/i.test(file) || !fs.existsSync(file) || fs.statSync(file).size < 4096) { resolve(false); return; }
+    const tmp = file.replace(/\.mp4$/i, '.indexing.mp4');
+    const p = spawn(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-map', '0', '-c', 'copy', '-movflags', '+faststart', tmp], { stdio: 'ignore', windowsHide: true });
+    p.on('error', () => resolve(false));
+    p.on('exit', (code) => {
+      let good = false;
+      try { good = isIndexedMp4(tmp) && fs.statSync(tmp).size > fs.statSync(file).size * 0.8; } catch (err) { /* ignore */ } // only a file with its index in front counts
+      if (good) { try { fs.renameSync(tmp, file); } catch (err) { good = false; } }
+      if (!good) { try { fs.unlinkSync(tmp); } catch (err) { /* ignore */ } }
+      send('ffmpeg:log', good ? 'Recording finished and indexed (you can skip through it): ' + file : 'Could not index the recording. The original file is kept as it was.');
+      resolve(good);
+    });
+  } catch (err) { resolve(false); }
+});
+// When a stream is over: join the pieces (if the connection dropped), cut the sermon out of the full recording, then make the recording skippable.
 ipcMain.handle('recordings:finish', async (e, files) => {
   const r = await joinRecordings(files);
   await sermon.finish(r.file);
+  if (!r.ok) await reindexRecording(r.file); // a joined file was already written with an index
+  pendingRemove((Array.isArray(files) ? files : []).concat(r.file));
   return r;
 });
+async function repairLeftovers() { // after a crash: index the recordings that were being written
+  const fixed = [];
+  for (const f of readPending()) {
+    if (activeRecs.has(f)) continue;
+    if (!fs.existsSync(f)) { pendingRemove([f]); continue; }
+    if (isFragmentedMp4(f)) { if (!(await reindexRecording(f))) continue; fixed.push(f); }
+    pendingRemove([f]);
+  }
+  if (fixed.length) send('recording:repaired', { files: fixed.map((f) => path.basename(f)) });
+}
 // Remote control page (local network only, 4-digit PIN). The page asks the screen to do things and to take a small picture of the Output.
 const remoteWaiting = new Map();
 let remoteSeq = 0;
@@ -678,6 +857,7 @@ app.whenReady().then(() => {
   sermon.listen();
   remote.listen();
   camshare.listen();
+  setTimeout(() => { repairLeftovers().catch(() => {}); }, 12000); // a crashed recording from last time gets indexed, quietly, once the app is up
   { // serve files from the media folder, and only from it
     protocol.handle('redcast-media', (request) => {
       try {

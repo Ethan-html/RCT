@@ -250,7 +250,13 @@ function create(deps) {
     catch (e) { return false; } // auto-stop will close it when the stream ends
   }
 
-  return { status, setClient, signIn, signOut, prepare, end, expand: expandTemplate };
+  async function viewers(broadcastId) { // how many people are watching right now (null when YouTube does not say)
+    const j = await api('GET', `/videos?part=liveStreamingDetails&id=${encodeURIComponent(broadcastId)}`);
+    const d = j && j.items && j.items[0] && j.items[0].liveStreamingDetails;
+    return d && d.concurrentViewers !== undefined ? Number(d.concurrentViewers) : null;
+  }
+
+  return { status, setClient, signIn, signOut, prepare, end, viewers, expand: expandTemplate };
 }
 
 module.exports = { create, expandTemplate };

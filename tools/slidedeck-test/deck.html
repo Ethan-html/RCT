@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>Test deck</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#fff}
+  .s{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;opacity:0;transition:opacity .25s;padding:0 140px}
+  .s.on{opacity:1}
+  h1{font-size:110px;margin:0 0 30px} h2{font-size:80px;margin:0 0 24px} p{font-size:64px;margin:10px 0;line-height:1.25} ul{font-size:56px;text-align:left} li{margin:14px 0}
+  .bg1{background:linear-gradient(135deg,#1e3a8a,#0f172a)} .bg2{background:#111827} .bg3{background:linear-gradient(135deg,#7c2d12,#1c1917)} .blank{background:#000}
+  .sm p{font-size:46px}
+</style>
+<div id="deck"></div>
+<script>
+const slides = [
+  '<div class="bg1 s"><h1>Welcome</h1><p>Grace Fellowship Church</p></div>',
+  '<div class="bg2 s"><h2>Announcements</h2><ul><li>Potluck this Sunday</li><li>Youth group Wednesday 7pm</li><li>Nursery volunteers needed</li></ul></div>',
+  '<div class="bg2 s"><h2>Amazing Grace</h2><p>Amazing grace, how sweet the sound,</p><p>That saved a wretch like me.</p><p>I once was lost, but now am found,</p><p>Was blind, but now I see.</p></div>',
+  '<div class="bg2 s"><h2>Amazing Grace</h2><p>Twas grace that taught my heart to fear,</p><p>And grace my fears relieved.</p><p>How precious did that grace appear</p><p>The hour I first believed.</p></div>',
+  '<div class="bg2 s"><h2>Amazing Grace</h2><p>Through many dangers, toils and snares,</p><p>I have already come.</p><p>Tis grace hath brought me safe thus far,</p><p>And grace will lead me home.</p></div>',
+  '<div class="blank s"></div>',
+  '<div class="blank s"></div>',
+  '<div class="bg3 s"><h1>Faith that Stands</h1><p>Part 3 of our series</p></div>',
+  '<div class="bg2 s sm"><h2>John 3:16-17</h2><p>For God so loved the world that he gave his one and only Son, that whoever believes in him shall not perish but have eternal life. For God did not send his Son into the world to condemn the world, but to save the world through him.</p></div>',
+  '<div class="bg1 s"><h1>Thank you</h1><p>See you next week</p></div>',
+];
+document.getElementById('deck').innerHTML = slides.join('');
+const els = [...document.querySelectorAll('.s')]; let i = 0; els[0].classList.add('on');
+function go(n) { n = Math.max(0, Math.min(els.length - 1, n)); if (n === i) return; els[i].classList.remove('on'); i = n; els[i].classList.add('on'); }
+window.__go = go; window.__i = () => i;
+addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') go(i + 1); if (e.key === 'ArrowLeft') go(i - 1); });
+</script>

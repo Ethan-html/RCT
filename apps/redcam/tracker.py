@@ -379,6 +379,8 @@ class Engine:
         self._video_gen = 0          # bumped when the chosen camera input changes
         self._dev_wanted = -1
         self._open_index = -1
+        self._yield_until = 0.0      # Redcast asked us to let go of the capture card until this time
+        self._rc_at, self._rc_live = 0.0, False
         self._pending = None
         self._connecting = False
         self._device_lock = threading.Lock()
@@ -633,6 +635,30 @@ class Engine:
         return pos
 
     # ---- video: a camera input on this computer, or snapshots from the IP camera
+    # ---- Redcast gets the capture card first
+    def redcast_priority(self):
+        """True while Redcast has asked us to let go, or while Redcast's camera is on (a capture card can only be opened by one program)."""
+        now = time.monotonic()
+        if now < self._yield_until:
+            return True
+        if now - self._rc_at > 3.0:
+            self._rc_at = now
+            try:
+                import requests
+                self._rc_live = bool(requests.get(REDCAST_CAM_URL + "/camera/status", timeout=0.5).json().get("camera"))
+            except Exception:
+                self._rc_live = False
+        return self._rc_live
+
+    def yield_device(self):
+        """Redcast is about to open the capture card: drop it now and show Redcast's picture instead. Returns True if we were holding one."""
+        held = self._open_index >= 0
+        self._yield_until = time.monotonic() + 25.0
+        if held:
+            self._dev_wanted = REDCAST_INDEX
+            self._video_gen += 1
+        return held
+
     def scan_devices(self, limit=8):
         """Look for camera inputs on this computer. Each result carries a small live thumbnail."""
         out = []
@@ -741,6 +767,8 @@ class Engine:
                         dev = int(self.env["get_settings"]().get("videoDevice", -1))
                     except (TypeError, ValueError):
                         dev = -1
+                    if dev >= 0 and self.redcast_priority():   # Redcast has the capture card: use its picture, never open the card ourselves
+                        dev = REDCAST_INDEX
                     if dev != self._dev_wanted:
                         self._dev_wanted = dev
                         self._video_gen += 1
@@ -756,7 +784,7 @@ class Engine:
                 if cap is None and self._dev_wanted != -1:
                     if now >= retry_at and not self._connecting:
                         self._start_connect(gen, self._dev_wanted)
-                        retry_at = now + 12
+                        retry_at = now + (3 if self._dev_wanted == REDCAST_INDEX else 12)
                     with self.lock:
                         pend, self._pending = self._pending, None
                     if pend:
@@ -1025,7 +1053,14 @@ def init(app, resource_dir, data_dir, camera_get, get_settings, load_json, save_
     def video_devices():
         if cv2 is None:
             return fail(CV_ERROR, 503)
+        if eng.redcast_priority():                        # opening each camera to take a picture can crash a capture card that Redcast is using
+            return fail("Redcast is using the camera, so Redcam can't scan camera inputs right now. Choose \"Redcast's camera\" to see its picture here.", 409)
         return jsonify({"status": "ok", "devices": eng.scan_devices()})
+
+    @app.route("/api/video/release", methods=["POST"])
+    def video_release():
+        """Redcast calls this just before it opens the capture card."""
+        return jsonify({"status": "ok", "released": bool(eng.yield_device())})
 
     @app.route("/api/video/device", methods=["POST"])
     def video_device():

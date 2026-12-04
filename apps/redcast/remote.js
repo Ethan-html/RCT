@@ -121,7 +121,7 @@ function create(env) { // env: { log, snapshot(): Promise<dataUrl|null>, call(op
     <div id="streamview" class="view">
       <div class="main">
         <div class="left">
-          <div class="pic"><img id="pic" alt="Output picture"><span>OUTPUT</span></div>
+          <div class="pic"><img id="pic" alt="Output picture"><span>OUTPUT</span><span id="viewers" class="hide" style="left:auto;right:8px"></span></div>
           <div class="grid2"><button class="clear" id="clear">CLEAR ALL</button><button id="tech">TECH ERROR</button></div>
         </div>
         <div class="stack">
@@ -201,6 +201,8 @@ function create(env) { // env: { log, snapshot(): Promise<dataUrl|null>, call(op
       if(!s||!s.ok)return;
       $('cGive').classList.toggle('hide',!s.give); $('cService').classList.toggle('hide',!s.service);
       $('tech').classList.toggle('on',!!s.tech);
+      if(s.translations&&s.translations.length){var tl=s.translations.map(function(t){return t.id}).join(',');if($('vTr').getAttribute('data-ids')!==tl){var cur=$('vTr').value;$('vTr').innerHTML='';s.translations.forEach(function(t){var o=document.createElement('option');o.value=t.id;o.textContent=t.label;$('vTr').appendChild(o)});$('vTr').setAttribute('data-ids',tl);if(cur)$('vTr').value=cur}}
+      if(s.viewers!==null&&s.viewers!==undefined){$('viewers').textContent=s.viewers+' watching';$('viewers').classList.remove('hide')}else $('viewers').classList.add('hide');
       if(!loadState.set&&s.minutes){minutes=s.minutes;$('minVal').textContent=minutes;loadState.set=1}
       var box=$('clips'); box.innerHTML='';
       if(!s.clips||!s.clips.length){var e=document.createElement('div');e.className='empty';e.textContent='No videos or photos on the shelf yet.';box.appendChild(e)}
@@ -262,6 +264,8 @@ function create(env) { // env: { log, snapshot(): Promise<dataUrl|null>, call(op
   setInterval(tick,2000); setInterval(function(){if(tab==='stream'&&!document.hidden&&!$('app').classList.contains('hide'))loadState()},15000);
   document.addEventListener('visibilitychange',function(){if(!document.hidden&&tab==='stream'){loadState();tick()}});
 
+  var qr=/^#p=(\\d{4})$/.exec(location.hash||'');
+  if(qr){ls(PIN_KEY,qr[1]);try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}
   var saved=ls(PIN_KEY);
   if(saved&&/^\\d{4}$/.test(saved))login(saved,false); else showLock('');
 })();

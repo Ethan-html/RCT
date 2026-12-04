@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const ALLOWED_EVENTS = ['metrics', 'stream:ended', 'ffmpeg:log', 'tv:state', 'tv:closed', 'rtc:signal', 'media:changed', 'web:frame', 'web:state', 'remote:snap', 'remote:call', 'camshare:want', 'camshare:status'];
+const ALLOWED_EVENTS = ['metrics', 'stream:ended', 'ffmpeg:log', 'tv:state', 'tv:closed', 'rtc:signal', 'media:changed', 'web:frame', 'web:state', 'remote:snap', 'remote:call', 'camshare:want', 'camshare:status', 'recording:repaired', 'bibles:progress', 'web:deck', 'web:slide'];
 
 contextBridge.exposeInMainWorld('api', {
   captureSources: (light) => ipcRenderer.invoke('capture:sources', !!light),
@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('api', {
   webOpen: (url) => ipcRenderer.invoke('web:open', url),
   webClose: () => ipcRenderer.invoke('web:close'),
   webNav: (a) => ipcRenderer.send('web:nav', a),
+  webRescan: () => ipcRenderer.send('web:rescan'),
   webInput: (ev) => ipcRenderer.send('web:input', ev),
   checkFfmpeg: () => ipcRenderer.invoke('ffmpeg:check'),
   startStream: (opts) => ipcRenderer.invoke('stream:start', opts),
@@ -36,6 +37,11 @@ contextBridge.exposeInMainWorld('api', {
   ytSignOut: () => ipcRenderer.invoke('yt:signOut'),
   ytPrepare: (tpl) => ipcRenderer.invoke('yt:prepare', tpl),
   ytEnd: (id) => ipcRenderer.invoke('yt:end', id),
+  ytViewers: (id) => ipcRenderer.invoke('yt:viewers', id),
+  camRelease: () => ipcRenderer.invoke('cam:release'),
+  biblesList: () => ipcRenderer.invoke('bibles:list'),
+  biblesImport: () => ipcRenderer.invoke('bibles:import'),
+  biblesDownload: (id) => ipcRenderer.invoke('bibles:download', id),
   ytExpand: (text) => ipcRenderer.invoke('yt:expand', text),
   bibleFetch: (ref, trans) => ipcRenderer.invoke('bible:fetch', ref, trans),
   mediaGet: () => ipcRenderer.invoke('media:get'),

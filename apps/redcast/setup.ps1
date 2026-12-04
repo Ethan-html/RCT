@@ -24,14 +24,26 @@ $ffmpegExe   = Join-Path $binDir 'ffmpeg.exe'
 $markerPath  = Join-Path $binDir 'ffmpeg-build.txt'
 
 function Download($url, $dest) {
-    for ($i = 1; $i -le 3; $i++) {
+    # curl.exe comes with Windows 10 and 11. It follows GitHub's redirects, retries dropped connections by itself, and says why it failed.
+    # Invoke-WebRequest (the old way) is the fallback. Each source gets 4 tries, and every failed try says why.
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    for ($i = 1; $i -le 4; $i++) {
         try {
-            Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
+            if (Test-Path $dest) { Remove-Item $dest -Force -ErrorAction SilentlyContinue }
+            if ($curl) {
+                $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+                & curl.exe -L --fail -sS --retry 3 --retry-delay 2 --connect-timeout 20 -o $dest $url
+                $code = $LASTEXITCODE
+                $ErrorActionPreference = $prev
+                if ($code -ne 0) { throw "curl.exe stopped with code $code" }
+            } else {
+                Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
+            }
             if ((Get-Item $dest).Length -gt 1MB) { return }
             throw 'Download was too small'
         } catch {
             Write-Host "   Attempt $i failed: $($_.Exception.Message)"
-            if ($i -eq 3) { throw }
+            if ($i -eq 4) { throw }
             Start-Sleep -Seconds 3
         }
     }

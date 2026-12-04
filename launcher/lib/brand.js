@@ -11,6 +11,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 const store = require('./store');
 
 const SCHEME = 1;   // bump when this way of branding changes, so old copies are rebuilt
@@ -38,6 +39,12 @@ function runRcedit(rcedit, exe, args) {
   });
 }
 
+// The icon is compared by what is inside it. Its date changes every time a new version is unpacked, and that alone used to
+// force a full rebuild (the slow "Preparing" step) after every update even though the icon was the same.
+function contentSig(file) {
+  try { return crypto.createHash('md5').update(fs.readFileSync(file)).digest('hex'); } catch (e) { return 'none'; }
+}
+
 // Small fingerprint of a file: if it changes, the copy is out of date.
 function sig(file) {
   try { const s = fs.statSync(file); return s.size + ':' + Math.round(s.mtimeMs); } catch (e) { return 'none'; }
@@ -63,7 +70,8 @@ const building = new Map();   // id -> Promise, so two requests for the same app
 function exeFor(id, name, iconPath) {
   if (process.platform !== 'win32') return Promise.resolve(process.execPath);
   if (!building.has(id)) building.set(id, build(id, name, iconPath).finally(() => building.delete(id)));
-  return building.get(id);
+  const t0 = Date.now();
+  return building.get(id).then((exe) => { note(id + ': program ready in ' + (Date.now() - t0) + ' ms (' + (exe === process.execPath ? 'plain Electron' : 'branded copy') + ')'); return exe; });
 }
 
 async function build(id, name, iconPath) {
@@ -75,7 +83,7 @@ async function build(id, name, iconPath) {
     const stampFile = path.join(dir, '.brand.json');
     const stamp = JSON.stringify({
       scheme: SCHEME, name: safe, launcher: store.LAUNCHER_VERSION,
-      exe: sig(srcExe), asar: sig(path.join(srcDir, 'resources', 'app.asar')), icon: iconPath ? sig(iconPath) : 'none',
+      exe: sig(srcExe), asar: sig(path.join(srcDir, 'resources', 'app.asar')), icon: iconPath ? contentSig(iconPath) : 'none',
     });
     let have = ''; try { have = fs.readFileSync(stampFile, 'utf8'); } catch (e) { /* first time */ }
     if (have === stamp && fs.existsSync(exe)) return exe;                // already up to date: instant

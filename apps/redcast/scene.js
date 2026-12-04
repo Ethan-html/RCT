@@ -262,6 +262,7 @@ function drawItem(ctx, it, alpha, dy, e) {
   if (dy && !isLookType(it.type)) ctx.translate(0, dy);
   if (it.type === 'camera') {
     if (videoReady) ctx.drawImage(video, it.x, it.y, it.w, it.h);
+    else if (typeof camHoldOk === 'function' && camHoldOk()) ctx.drawImage(camHold, it.x, it.y, it.w, it.h); // reconnecting: keep the last picture up
     else {
       ctx.fillStyle = '#111'; ctx.fillRect(it.x, it.y, it.w, it.h);
       ctx.fillStyle = '#666'; ctx.textAlign = 'center';
@@ -288,7 +289,9 @@ function drawItem(ctx, it, alpha, dy, e) {
     drawMediaItem(ctx, it);
   }
   else if (it.type === 'web') {
-    ctx.fillStyle = '#000'; ctx.fillRect(it.x, it.y, it.w, it.h);
+    const ws = typeof webStateNow === 'function' ? webStateNow(it) : null;
+    if (ws && (ws.fw < 0.999 || ws.fh < 0.999)) drawItem(ctx, { type: plainBaseType(), x: it.x, y: it.y, w: it.w, h: it.h }, alpha, 0, null); // a corner, or gliding to/from one: the camera stays full screen behind the page
+    else { ctx.fillStyle = '#000'; ctx.fillRect(it.x, it.y, it.w, it.h); }
     drawWebItem(ctx, it);
   }
   else if (it.type === 'photo') {

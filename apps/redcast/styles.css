@@ -642,3 +642,118 @@ button.primary { font-weight: 650; }
 kbd { display: inline-block; min-width: 24px; padding: 2px 7px; text-align: center; font: 600 12px/1.5 inherit; background: var(--raise2); border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 6px; }
 .cards:not(.one) { display: block; columns: 2 440px; column-gap: 24px; }
 .cards:not(.one) > .card { break-inside: avoid; margin: 0 0 20px; }
+
+/* Web page placement grid: pick a corner or full screen */
+.placewrap { display: grid; gap: 6px; }
+.placegrid .fullbtn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* Camera reconnecting tag, and the right-click menu on the pictures */
+.recon { font-size: 12px; font-weight: 700; color: #1a1300; background: #f0b429; padding: 2px 10px; border-radius: 999px; margin-top: 3px; width: fit-content; }
+.ctxmenu { position: fixed; z-index: 60; min-width: 250px; background: var(--raise); border: 1px solid var(--line2); border-radius: 10px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.ctxmenu button { display: block; width: 100%; height: auto; min-height: 0; text-align: left; border: 0; background: transparent; padding: 10px 14px; border-radius: 8px; font-weight: 600; line-height: 1.3; white-space: normal; overflow: visible; }
+.ctxmenu button:hover { background: var(--line); }
+.ctxmenu button small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+/* Video or photo, clear at a glance */
+.cpic { position: relative; }
+.ctype { position: absolute; left: 6px; bottom: 6px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: .04em; color: #fff; line-height: 1.5; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.ctype.video { background: #c8282d; }
+.ctype.photo { background: #2a6fd6; }
+.clip:has(.ctype.video) { border-top: 3px solid #c8282d; }
+.clip:has(.ctype.photo) { border-top: 3px solid #2a6fd6; }
+
+/* Expanded audio panel */
+.audiopane { height: 100%; overflow: auto; }
+.audiopane.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; height: auto; max-height: 62vh; background: var(--bg); border-top: 2px solid var(--accent); padding: 12px 18px 16px; box-shadow: 0 -10px 30px rgba(0,0,0,.5); }
+.audiopane .ahead { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.audiopane .ahead b { font-size: 16px; }
+.audiopane .ahead button { margin-left: auto; }
+.audiopane .acols { display: grid; grid-template-columns: minmax(300px, 1.1fr) minmax(300px, 1fr); gap: 22px; }
+.audiopane .alabel { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
+.audiopane .alabel b { color: var(--text); font-size: 20px; }
+.audiopane .arow { display: grid; grid-template-columns: 56px 1fr 56px; gap: 10px; align-items: center; }
+.audiopane .arow button { height: 48px; font-size: 16px; font-weight: 700; }
+.audiopane .arow2 { display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.audiopane .bigslider { width: 100%; height: 34px; cursor: pointer; }
+.audiopane .bigslider::-webkit-slider-thumb { width: 30px; height: 30px; }
+.audiopane .lvl.big .lvlbar { height: 34px; }
+.audiopane .zones { display: grid; grid-template-columns: 66.7% 18.3% 15%; margin-top: 22px; font-size: 11px; font-weight: 700; text-align: center; }
+.audiopane .zones span { padding: 2px 0; }
+.audiopane .zq { background: rgba(60,180,90,.22); color: #6fdc8c; }
+.audiopane .zg { background: rgba(240,180,41,.25); color: #f0b429; }
+.audiopane .zl { background: rgba(220,60,60,.28); color: #ff7a7a; }
+.audiopane .obars { display: grid; gap: 4px; }
+.audiopane .obars .mbar { height: 14px; width: 100%; }
+.audiopane .clipdot { margin-left: auto; font-style: normal; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px; background: var(--raise); color: var(--muted); }
+.audiopane .clipdot.on { background: #d62b2b; color: #fff; }
+.audiopane .chk { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+@media (max-width: 900px) { .audiopane .acols { grid-template-columns: 1fr; } }
+
+/* Bible translations page */
+.biblelist { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 6px 14px; margin: 12px 0; }
+.biblelist label { display: grid; grid-template-columns: 22px 64px 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; background: var(--panel); }
+.biblelist label.on { border-color: var(--accent); background: var(--raise); }
+.biblelist b { font-size: 15px; }
+.biblelist .nm { color: var(--muted); font-size: 12px; line-height: 1.25; }
+.biblelist .tag { font-size: 10px; font-weight: 800; letter-spacing: .04em; padding: 2px 6px; border-radius: 6px; background: var(--raise); color: var(--muted); white-space: nowrap; }
+.biblelist .tag.off { background: #1d3a2b; color: #6fdc8c; }
+.biblelist .tag.pd { background: #1d2f4a; color: #8db8ff; }
+.verserow .omit { color: var(--faint); font-style: italic; }
+
+.notice { background: rgba(240,180,41,.12); border: 1px solid rgba(240,180,41,.45); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin: 0 0 10px; }
+.biblelist .dl { padding: 3px 12px; min-height: 0; height: 26px; font-size: 12px; font-weight: 700; margin-left: 6px; }
+.biblelist label.gone { opacity: .78; }
+.biblelist label.gone input { visibility: hidden; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font-size: 12px; }
+
+/* Web page tab: the page controls, the corner choice in its own box, and the slideshow box only when there is a slideshow */
+#paneWeb .webwrap { grid-template-columns: minmax(0, 1.5fr) minmax(220px, 1fr); }
+#paneWeb .webwrap:has(#webSlideBox:not([hidden])) { grid-template-columns: minmax(0, 1.4fr) minmax(200px, .9fr) minmax(0, 1fr); }
+#viewShow.lay-c:not(.zoomed) #paneWeb .webwrap, #viewShow.lay-c:not(.zoomed) #paneWeb .webwrap:has(#webSlideBox:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+#paneWeb .cplay { overflow: auto; }  /* if something ever does not fit it scrolls, it is never cut off */
+
+@media (max-height: 860px) {
+  #paneWeb .cplay { padding: 10px; }
+  #paneWeb .cplay .small { margin-top: 6px; font-size: 12px; line-height: 1.3; }
+  #paneWeb .cplay .row { margin-top: 6px; }
+}
+
+/* Where on the Output: each corner is split in two small pictures. One is snapped right to the edge, the other has a little space around it. */
+#paneWeb .placegrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; padding: 12px; width: min(100%, 440px); margin: 0 auto 10px; background: #0b0b0b; border: 2px solid var(--line2); border-radius: 12px; }
+#paneWeb .placegrid .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#paneWeb .placegrid .pair.r { direction: ltr; }
+#paneWeb .placegrid .fullbtn { grid-column: 1 / -1; justify-self: center; width: 150px; height: 34px; min-height: 0; padding: 0; font-size: 13px; font-weight: 700; border-radius: 8px; }
+#paneWeb .placegrid .pair button { position: relative; width: 100%; height: auto; aspect-ratio: 16 / 9; min-height: 0; padding: 0; border-radius: 6px; background: #1a1c20; border: 1px solid var(--line2); overflow: hidden; }
+#paneWeb .placegrid .pair button:hover { border-color: var(--muted); }
+#paneWeb .placegrid .pair button i { position: absolute; width: 42%; height: 42%; background: var(--muted); border-radius: 3px; transition: background .12s; }
+/* with a margin: the little window sits a step in from the corner */
+#paneWeb .placegrid button[data-p="tl"] i { top: 13%; left: 9%; } #paneWeb .placegrid button[data-p="tr"] i { top: 13%; right: 9%; }
+#paneWeb .placegrid button[data-p="bl"] i { bottom: 13%; left: 9%; } #paneWeb .placegrid button[data-p="br"] i { bottom: 13%; right: 9%; }
+/* snapped to the edge: it touches the corner and only its inner corner is rounded */
+#paneWeb .placegrid button[data-p="tle"] i { top: 0; left: 0; border-radius: 0 0 4px 0; } #paneWeb .placegrid button[data-p="tre"] i { top: 0; right: 0; border-radius: 0 0 0 4px; }
+#paneWeb .placegrid button[data-p="ble"] i { bottom: 0; left: 0; border-radius: 0 4px 0 0; } #paneWeb .placegrid button[data-p="bre"] i { bottom: 0; right: 0; border-radius: 4px 0 0 0; }
+#paneWeb .placegrid .pair button.on { border-color: var(--accent); background: rgba(239,75,82,.14); box-shadow: 0 0 0 1px var(--accent); }
+#paneWeb .placegrid .pair button.on i { background: var(--accent); }
+
+/* shorter screens (a laptop): a smaller picker so the box never needs to scroll */
+@media (max-height: 860px) {
+  #paneWeb .placegrid { gap: 6px 10px; padding: 8px 10px; margin-bottom: 6px; width: min(100%, 290px); }
+  #paneWeb .placegrid .pair { gap: 6px; }
+  #paneWeb .placegrid .fullbtn { height: 28px; width: 130px; }
+}
+
+/* Next slide preview */
+.slidegrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.slidegrid:has(.nextslide:not([hidden])) { grid-template-columns: 200px minmax(0, 1fr); align-items: start; }
+.slidegrid:has(.nextslide:not([hidden])) .row { flex-direction: column; }
+.slidegrid:has(.nextslide:not([hidden])) .row button { width: 100%; }
+.nextslide { min-width: 0; }
+.nextslide .nshead { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+.nextslide .nshead span { text-transform: uppercase; letter-spacing: .06em; font-weight: 800; }
+.nextslide .nshead b { color: var(--text); font-weight: 700; }
+.nextslide .nsre { margin-left: auto; width: auto; height: 22px; min-height: 0; padding: 0 8px; font-size: 14px; line-height: 1; }
+.nextslide .nspic { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border: 1px solid var(--line2); border-radius: 6px; overflow: hidden; }
+.nextslide .nspic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.nextslide .nsmsg { position: absolute; inset: 0; display: grid; place-items: center; padding: 6px; text-align: center; font-size: 12px; color: var(--muted); line-height: 1.3; }
+#tvSlideBox .nextslide { margin-bottom: 10px; }
+#tvSlideBox .nextslide .nspic { max-width: 240px; }

@@ -105,7 +105,12 @@ async function launchElectron(rec, dir, man, bounds) {
   // The app's own copy of Electron, named and iconed like the app, so Windows (Firewall prompt, Task Manager) shows
   // "Redcast" and its icon instead of "Electron".
   setLoading(rec, 8, 'Preparing ' + man.name);
-  const exe = await brand.exeFor(rec.id, man.name, man.icon ? path.join(dir, man.icon) : null);
+  // The branded copy only changes the name and icon Windows shows. If making it takes more than a few seconds (it can, once, after an
+  // update) the app starts right away from the normal Electron program, and the branded copy finishes building in the background for next time.
+  const exe = await Promise.race([
+    brand.exeFor(rec.id, man.name, man.icon ? path.join(dir, man.icon) : null),
+    new Promise((res) => setTimeout(() => res(process.execPath), 2500)),
+  ]);
   if (rec.closed) { rec.onStopped && rec.onStopped(); return; }       // closed while the first-time setup above was running
   setLoading(rec, 18, 'Starting ' + man.name);
   const log = fs.openSync(path.join(store.LOGS, rec.id + '.log'), 'a');

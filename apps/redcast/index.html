@@ -10,7 +10,7 @@
 <div id="banner" hidden><span id="bannerText"></span><button id="bannerClose" class="small">Dismiss</button></div>
 
 <header id="topbar">
-  <div class="topleft"><div class="brandwrap"><svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><rect x="16" y="16" width="480" height="480" rx="112" fill="#141414" stroke="#2e2e2e" stroke-width="4"/><circle cx="256" cy="256" r="52" fill="#ef4b52"/><g fill="none" stroke="#ebebeb" stroke-width="30" stroke-linecap="round"><path d="M164 164A130 130 0 0 0 164 348"/><path d="M348 164A130 130 0 0 1 348 348"/></g><g fill="none" stroke="#ebebeb" stroke-width="26" stroke-linecap="round" opacity=".55"><path d="M108 108A210 210 0 0 0 108 404"/><path d="M404 108A210 210 0 0 1 404 404"/></g></svg><div class="brand" id="brandName">Redcast</div><div id="liveStats" hidden></div></div></div>
+  <div class="topleft"><div class="brandwrap"><svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><rect x="16" y="16" width="480" height="480" rx="112" fill="#141414" stroke="#2e2e2e" stroke-width="4"/><circle cx="256" cy="256" r="52" fill="#ef4b52"/><g fill="none" stroke="#ebebeb" stroke-width="30" stroke-linecap="round"><path d="M164 164A130 130 0 0 0 164 348"/><path d="M348 164A130 130 0 0 1 348 348"/></g><g fill="none" stroke="#ebebeb" stroke-width="26" stroke-linecap="round" opacity=".55"><path d="M108 108A210 210 0 0 0 108 404"/><path d="M404 108A210 210 0 0 1 404 404"/></g></svg><div class="brand" id="brandName">Redcast</div><div id="liveStats" hidden></div><div id="camReconnect" class="recon" hidden>Reconnecting camera...</div></div></div>
   <nav id="viewTabs" class="seg">
     <button data-view="Show" class="on" title="Ctrl+1">Show</button>
     <button data-view="TV" title="Ctrl+2">External</button>
@@ -144,16 +144,31 @@
             <div class="row"><button id="webBack">Back</button><button id="webReload">Reload</button><button id="webClose">Close page</button></div>
             <div class="row"><div class="seg tseg" id="webTargetSeg"><button data-t="stream" class="on">Stream</button><button data-t="tv">External</button><button data-t="both">Both</button></div></div>
             <div class="row"><button id="webShow" class="primary wide">Show it</button><button id="webStop">Take it off</button></div>
-            <div class="small">When it is on the Output, click, scroll and type right on the Output picture. Double-click it to make it bigger. Your mouse is never in what people see.</div>
+            <div class="small">Once it is on, click, scroll and type right on the Output picture. Double-click the picture to make it bigger. Your mouse is never in what people see.</div>
+          </div>
+        </div>
+        <div class="bcol" id="webPlaceBox">
+          <div class="bhead"><span>Where on the Output</span></div>
+          <div class="cplay">
+            <div class="placegrid" id="webPlaceGrid">
+              <div class="pair l"><button data-p="tle" title="Top left, snapped to the edge"><i></i></button><button data-p="tl" title="Top left, with a margin"><i></i></button></div>
+              <div class="pair r"><button data-p="tr" title="Top right, with a margin"><i></i></button><button data-p="tre" title="Top right, snapped to the edge"><i></i></button></div>
+              <button data-p="full" class="fullbtn" title="The whole screen">Full screen</button>
+              <div class="pair l"><button data-p="ble" title="Bottom left, snapped to the edge"><i></i></button><button data-p="bl" title="Bottom left, with a margin"><i></i></button></div>
+              <div class="pair r"><button data-p="br" title="Bottom right, with a margin"><i></i></button><button data-p="bre" title="Bottom right, snapped to the edge"><i></i></button></div>
+            </div>
+            <div class="small">Each corner: snapped right to the edge, or with a little space around it. The camera stays full behind it.</div>
           </div>
         </div>
         <div class="bcol" id="webSlideBox" hidden>
           <div class="bhead"><span>Slideshow</span></div>
           <div class="cplay">
+            <div class="slidegrid"><div class="nextslide" hidden><div class="nshead"><span>Next slide</span><b class="nsnum"></b><button type="button" class="nsre" title="Read the slides again (if the slides were changed)">&#8635;</button></div><div class="nspic"><img alt=""><div class="nsmsg"></div></div></div><div class="slidectl">
             <div class="row nomt"><button id="webPrev" class="wide">&#9664; Previous slide</button><button id="webNext" class="wide">Next slide &#9654;</button></div>
             <label>Move on by itself</label>
             <select id="webAuto"><option value="0">Off</option><option value="5">Every 5 seconds</option><option value="10">Every 10 seconds</option><option value="15">Every 15 seconds</option><option value="30">Every 30 seconds</option><option value="60">Every minute</option></select>
             <div class="small">A private deck needs you to sign in once: click the Output picture. It is remembered.</div>
+            </div></div>
           </div>
         </div>
       </div>
@@ -222,6 +237,7 @@
         <input type="text" id="tvWebUrl" placeholder="https://..." spellcheck="false">
         <div class="row"><button id="tvWebLoad" class="primary">Load</button><button id="tvWebBack">Back</button><button id="tvWebReload">Reload</button></div>
         <div id="tvSlideBox" hidden>
+          <div class="nextslide" hidden><div class="nshead"><span>Next slide</span><b class="nsnum"></b><button type="button" class="nsre" title="Read the slides again (if the slides were changed)">&#8635;</button></div><div class="nspic"><img alt=""><div class="nsmsg"></div></div></div>
           <div class="row"><button id="tvWebPrev">&#9664; Previous slide</button><button id="tvWebNext">Next slide &#9654;</button></div>
           <label>Move on by itself</label><select id="tvWebAuto"><option value="0">Off</option><option value="5">Every 5 seconds</option><option value="10">Every 10 seconds</option><option value="15">Every 15 seconds</option><option value="30">Every 30 seconds</option><option value="60">Every minute</option></select>
         </div>
@@ -293,6 +309,15 @@
         <div class="small" id="mediaCount"></div>
         <div class="small">Folders inside it are searched too. New files appear on the shelf a moment after they are copied in. The folder is remembered when the app restarts.</div>
       </div></div></section>
+<section class="spage" data-page="bible" hidden><h2 class="ptitle">Bible translations</h2><div class="cards one"><div class="card">
+  <p class="notice"><b>Check before you use them.</b> Translations are downloaded from the public GitHub repository <b>Zowesoft/bible-database</b>, not from Redcast, and are not shipped with it. Most modern translations are copyrighted: make sure you are allowed to use each one, and stay inside the publisher's quoting limits, before it goes on a stream. (The EHV, for example, allows up to 1,000 verses without written permission.)</p>
+  <p class="small">Press Download on the ones you want. A downloaded translation is kept on this computer, works without internet, and starts showing in the Bible finder. Use the boxes to show or hide it any time.</p>
+  <div class="row"><button id="btnBibleDlAll">Download all</button><button id="btnBibleUsual">Show only the usual ones</button><button id="btnBibleAll">Show all downloaded</button></div>
+  <div class="small" id="bibleAddInfo"></div>
+  <div id="bibleList" class="biblelist"></div>
+  <p class="small"><button id="btnBibleAdd" class="linkbtn">No internet? Add translations from a folder on this computer...</button></p>
+  <p class="small">Redcast always shows the translation's initials with the verse, and warns when the EHV count for a service gets near 1,000.</p>
+</div></div></section>
 <section class="spage" data-page="qr" hidden><h2 class="ptitle">QR code</h2>
       <div class="psub">Set the link here and a Give (QR) button appears on the Lower Thirds tab. With no link the button is hidden.</div>
       <div class="cards one"><div class="card">
@@ -415,6 +440,8 @@
           <div class="small" id="logDir"></div>
           <div class="small" id="remoteInfo"></div>
           <label>PIN for the remote page (4 digits)</label><input type="text" id="remotePin" inputmode="numeric" maxlength="4" autocomplete="off">
+          <canvas id="remoteQr" width="200" height="200" hidden style="margin-top:10px;border-radius:8px"></canvas>
+          <div class="small">Scan this with a phone camera on the same Wi-Fi. It opens the remote page and signs the phone in, and the phone remembers it. Anyone who can see this code can use the remote, so keep it to yourself.</div>
         </div></div><pre id="log"></pre></section>
     </div>
   </div>
@@ -428,6 +455,7 @@
     <button data-page="cam">Camera &amp; sound</button>
     <button data-page="stream">Going live</button>
     <button data-page="media">Photos &amp; videos</button>
+    <button data-page="bible">Bible translations</button>
     <button data-page="qr">QR code</button>
     <button data-page="screens">Extra screens</button>
     <div class="navgroup">Help</div>

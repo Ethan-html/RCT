@@ -58,7 +58,7 @@ document.addEventListener('change', saveSettings);
 document.addEventListener('input', saveSettings);
 
 // Camera & sound settings: changes work right away, but they are only remembered after the Save button on that page.
-const CAM_DEFAULTS = { cam: saved.cam || '', aud: saved.aud === undefined ? '' : saved.aud, gain: 0, vidAudio: saved.vidAudio || 'video', vidSpeakers: false, spk: '', spkVol: 100, capSource: null, capFit: 'fit', cropLock: false, crop: { l: 0, t: 0, r: 0, b: 0 } };
+const CAM_DEFAULTS = { cam: saved.cam || '', aud: saved.aud === undefined ? '' : saved.aud, gain: 0, delay: 0, vidAudio: saved.vidAudio || 'video', vidSpeakers: false, spk: '', spkVol: 100, capSource: null, capFit: 'fit', cropLock: false, crop: { l: 0, t: 0, r: 0, b: 0 } };
 const camPrefs = Object.assign({}, CAM_DEFAULTS, readStore('camPrefs', {})); // what is saved
 const camDraft = JSON.parse(JSON.stringify(camPrefs));                       // what is on the page now
 const camKeys = Object.keys(CAM_DEFAULTS);
@@ -86,12 +86,12 @@ function saveCam() {
 
 // ---------- camera and audio ----------
 let camStream = null, audioTrack = null;
-let camFrames = 0, camGaps = 0, lastCamT = 0, camNominal = 30;
+let camFrames = 0, camGaps = 0, lastCamT = 0, camNominal = 30, camVfc = 0;
 function countCamFrame(now) {
   camFrames++;
   if (lastCamT && now - lastCamT > (1000 / camNominal) * 1.7) camGaps++;
   lastCamT = now;
-  video.requestVideoFrameCallback(countCamFrame);
+  camVfc = video.requestVideoFrameCallback(countCamFrame);
 }
 
 async function refreshDevices() {
@@ -124,17 +124,103 @@ function stopCamera() {
   camStream = null; audioTrack = null; videoReady = false;
 }
 
-async function startCamera() {
+// ----- reconnecting without a blank screen -----
+// A capture card can only be opened by one program, so the old picture has to be let go before the new one can start.
+// To cover that gap the last picture is kept and drawn in place of "No camera" (for up to 10 seconds), so the stream never goes black.
+let camHold = null, camHoldAt = 0, camRefreshing = false, camStartedAt = 0, camNoRelease = false;
+function holdFrame() {
+  try {
+    if (!videoReady || !video.videoWidth) return;
+    if (!camHold) camHold = document.createElement('canvas');
+    camHold.width = video.videoWidth; camHold.height = video.videoHeight;
+    camHold.getContext('2d').drawImage(video, 0, 0);
+    camHoldAt = Date.now();
+  } catch (e) { /* nothing to hold */ }
+}
+function camHoldOk() { return !!camHold && camHoldAt > 0 && Date.now() - camHoldAt < 10000; }
+function showRecon(on) { const el = $('camReconnect'); if (el) el.hidden = !on; }
+async function refreshCamera(why) {
+  if (camStarting) return;
+  holdFrame(); camRefreshing = true; camNoRelease = true; showRecon(true); // Redcast already owns the card, so no need to ask Redcam to let go (saves time)
+  log('Camera refresh (' + why + ')');
+  try { await startCamera(true); } catch (e) { /* handled below */ }
+  camRefreshing = false; camNoRelease = false;
+  if (videoReady) { camHold = null; camHoldAt = 0; showRecon(false); }
+  else { camLostNow(); } // it did not come back: keep trying by itself
+}
+// Freeze watchdog: a camera that stops sending pictures without being unplugged is reconnected by itself.
+// It only acts when no new picture has arrived for 2 seconds AND the video clock has stopped too (so a minimised window does not trigger it).
+{
+  let lastCT = -1, lastCTChange = performance.now(), lastAuto = 0, tries = 0;
+  setInterval(() => {
+    const now = performance.now();
+    if (video.currentTime !== lastCT) { lastCT = video.currentTime; lastCTChange = now; }
+    if (!videoReady || camStarting || camLost || camRefreshing || document.hidden || !lastCamT) return;
+    if (now - camStartedAt < 8000) return;                               // just started
+    const gap = now - lastCamT, still = now - lastCTChange;
+    if (gap < 1500) { tries = 0; return; }
+    if (gap < 2000 || still < 2000) return;
+    if (Date.now() - lastAuto < 15000 || tries >= 5) return;            // not more often than every 15 s, and not forever
+    lastAuto = Date.now(); tries++;
+    const vt = camStream && camStream.getVideoTracks()[0];
+    log(`Camera froze for ${(gap / 1000).toFixed(1)} s (track: ${vt ? vt.readyState + (vt.muted ? ', muted' : '') : 'none'}). Reconnecting by itself (try ${tries}).`);
+    refreshCamera('froze');
+  }, 1000);
+}
+// Right-click a picture (Preview or Output) for Refresh camera.
+{
+  let menu = null;
+  const closeMenu = () => { if (menu) { menu.remove(); menu = null; } };
+  [previewCanvas, liveCanvas].forEach((cv) => cv.addEventListener('contextmenu', (e) => {
+    if (cv === liveCanvas) { const b = liveBaseItem(); if (b && b.type === 'web') return; } // a web page gets its own right-click
+    e.preventDefault(); closeMenu();
+    menu = document.createElement('div'); menu.className = 'ctxmenu';
+    menu.innerHTML = '<button type="button"><span>Refresh camera</span><small>Reconnects the camera without a blank screen</small></button>';
+    menu.style.left = Math.min(e.clientX, window.innerWidth - 240) + 'px'; menu.style.top = Math.min(e.clientY, window.innerHeight - 80) + 'px';
+    menu.firstChild.onclick = () => { closeMenu(); refreshCamera('by hand'); };
+    document.body.appendChild(menu);
+  }));
+  document.addEventListener('mousedown', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+  window.addEventListener('blur', closeMenu);
+}
+// If the camera is lost (capture card unplugged or reset) Redcast keeps trying by itself every few seconds, with no screen to deal with.
+let camLost = false, camRecoverTimer = null, camStarting = false;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function camLostNow() {
+  holdFrame(); camLost = true; videoReady = false; $('camReconnect').textContent = 'Reconnecting camera...'; showRecon(true);
+  setStatus('camInfo', 'Camera lost. Reconnecting...', 'warn');
+  banner('Camera lost. Redcast is trying to reconnect by itself. Check the capture card cable if this stays.');
+  if (!camRecoverTimer) camRecoverTimer = setInterval(() => { if (!camLost) { clearInterval(camRecoverTimer); camRecoverTimer = null; return; } if (!camStarting) startCamera(true); }, 4000);
+}
+navigator.mediaDevices.addEventListener('devicechange', () => { if (camLost && !camStarting) startCamera(true); });
+
+async function startCamera(quiet) {
+  if (camStarting) return;
+  camStarting = true;
+  try { await startCameraNow(quiet === true); } finally { camStarting = false; }
+}
+async function startCameraNow(quiet) {
   stopCamera();
   const camId = $('camSel').value, audId = $('audSel').value, fps = Number($('fps').value);
   camDraft.cam = camId; camDraft.aud = audId;
   if (!camId) { setStatus('camInfo', 'No camera found', 'bad'); updateSaveBar(); return; }
+  // Redcast gets the capture card first: if Redcam is holding it, Redcam lets go (and then shows Redcast's picture instead).
+  if (!camNoRelease) { try { const r = await window.api.camRelease(); if (r && r.released) await sleep(900); } catch (e) { /* Redcam is not open */ } }
+  const want = {
+    video: { deviceId: { exact: camId }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: fps } },
+    audio: audId ? { deviceId: { exact: audId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, sampleRate: 48000 } : false,
+  };
   try {
-    camStream = await navigator.mediaDevices.getUserMedia({
-      video: { deviceId: { exact: camId }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: fps } },
-      audio: audId ? { deviceId: { exact: audId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, sampleRate: 48000 } : false,
-    });
+    try { camStream = await navigator.mediaDevices.getUserMedia(want); }
+    catch (e1) { // busy: ask Redcam to let go once more and try again
+      if (e1 && e1.name !== 'NotReadableError') throw e1;
+      try { await window.api.camRelease(); } catch (e2) { /* ignore */ }
+      await sleep(1500);
+      camStream = await navigator.mediaDevices.getUserMedia(want);
+    }
   } catch (e) {
+    if (quiet) { setStatus('camInfo', 'Camera lost. Reconnecting...', 'warn'); return; }
     setStatus('camInfo', 'Could not open camera: ' + e.message, 'bad');
     banner('Could not open the camera. Close any other program using it (XSplit, OBS, Camera app), then try again in Settings.');
     return;
@@ -143,18 +229,22 @@ async function startCamera() {
   await video.play();
   const vt = camStream.getVideoTracks()[0];
   const s = vt.getSettings();
-  vt.onended = () => { videoReady = false; setStatus('camInfo', 'CAMERA LOST', 'bad'); banner('CAMERA LOST - the capture card stopped sending video. Open Settings and press Start camera.'); };
+  vt.onended = () => { camLostNow(); };
+  if (camLost) { camLost = false; log('Camera reconnected'); if (!$('banner').hidden && /^Camera lost/.test($('bannerText').textContent)) $('banner').hidden = true; }
   audioTrack = camStream.getAudioTracks()[0] || null;
   videoReady = true;
+  camHold = null; camHoldAt = 0; if (!bootBusy) showRecon(false);
   camFrames = 0; camGaps = 0; lastCamT = 0; camNominal = Math.round(s.frameRate) || 30;
-  video.requestVideoFrameCallback(countCamFrame);
+  if (camVfc) { try { video.cancelVideoFrameCallback(camVfc); } catch (e) { /* ignore */ } }
+  camVfc = video.requestVideoFrameCallback(countCamFrame);
+  camStartedAt = performance.now();
   setStatus('camInfo', `Camera OK: ${s.width}x${s.height} at ${Math.round(s.frameRate)} fps${audioTrack ? ', audio on' : ', no audio'}`, 'good');
-  log('Camera started: ' + vt.label);
+  log(`Camera started: ${vt.label} (${s.width}x${s.height} at ${Math.round(s.frameRate)} fps requested ${fps}${audioTrack ? ', with audio' : ''})`); // the real settings, for working out freezes
   connectCamAudio();
   updateSaveBar();
   onSceneChange();
 }
-$('btnCam').onclick = startCamera;
+$('btnCam').onclick = () => startCamera();
 
 // ----- the sound mixer -----
 // Everything heard on the stream goes through one mixer: the microphone / mixer input (with its gain) plus any video playing to the Stream.
@@ -194,7 +284,9 @@ function ensureMixer() {
   o.master = ctx.createGain(); o.master.connect(o.streamDest);
   o.inGain = ctx.createGain(); o.inGain.gain.value = dbToGain(camDraft.gain); // input volume
   o.clip = ctx.createWaveShaper(); o.clip.curve = softClipCurve();            // a high gain rounds off at the top instead of crackling
-  o.cam = ctx.createGain(); o.inGain.connect(o.clip); o.clip.connect(o.cam); o.cam.connect(o.master);
+  o.cam = ctx.createGain(); o.inGain.connect(o.clip); o.clip.connect(o.cam);
+  o.delay = ctx.createDelay(1.0); o.delay.delayTime.value = (camDraft.delay || 0) / 1000; // audio delay: lines the sound up with a late picture
+  o.cam.connect(o.delay); o.delay.connect(o.master);
   o.inTap = mkTap(ctx, o.clip);                                                // what the microphone meter shows (after the gain)
   o.vidStream = ctx.createGain(); o.vidStream.gain.value = 0; o.vidStream.connect(o.master);
   o.tvDest = ctx.createMediaStreamDestination();
@@ -213,6 +305,7 @@ function connectCamAudio() {
   if (camSrcNode) { try { camSrcNode.disconnect(); } catch (e) { /* ignore */ } camSrcNode = null; }
   if (audioTrack) { camSrcNode = m.ctx.createMediaStreamSource(new MediaStream([audioTrack])); camSrcNode.connect(m.inGain); }
 }
+function applyDelay() { if (mx) mx.delay.delayTime.setTargetAtTime((camDraft.delay || 0) / 1000, mx.ctx.currentTime, 0.05); }
 function applyGain() { if (mx) mx.inGain.gain.setTargetAtTime(dbToGain(camDraft.gain), mx.ctx.currentTime, 0.02); }
 function applyMonitor() {
   $('vidSpeakers').checked = !!camDraft.vidSpeakers; $('vidSpeakersQuick').checked = !!camDraft.vidSpeakers;
@@ -226,12 +319,92 @@ $('vidSpeakers').onchange = () => { camDraft.vidSpeakers = $('vidSpeakers').chec
 $('vidSpeakersQuick').onchange = () => { camDraft.vidSpeakers = $('vidSpeakersQuick').checked; commitCamKey('vidSpeakers'); applyMonitor(); }; // a live switch on the Show page: remembered at once
 $('spkVol').oninput = () => { camDraft.spkVol = Number($('spkVol').value); applyMonitor(); updateSaveBar(); };
 
+// ----- the expanded audio panel (double-click an audio bar) -----
+// It opens in the bottom section. In the "Livestream only" layout (no bottom section) or when the picture is zoomed it slides up as a sheet instead.
+let audioPane = null, audioPrevTab = '';
+const audioPaneOpen = () => !!audioPane && !audioPane.hidden && view === 'Show';
+function buildAudioPane() {
+  const el = document.createElement('div');
+  el.id = 'paneAudio'; el.className = 'audiopane'; el.hidden = true;
+  el.innerHTML = `
+    <div class="ahead"><b>Audio</b><span class="small">Microphone and camera sound</span><button type="button" id="aClose">Close</button></div>
+    <div class="acols">
+      <div class="acol">
+        <div class="alabel"><span>Input volume</span><b id="aGainVal">0 dB</b></div>
+        <div class="arow"><button type="button" id="aGainDn">&minus;1</button><input type="range" id="aGain" class="bigslider" min="-20" max="30" step="0.5" value="0"><button type="button" id="aGainUp">+1</button></div>
+        <div class="arow2"><button type="button" id="aGainReset">Back to 0 dB</button><button type="button" id="aSmart" class="primary">Smart set (talk for 8 seconds)</button></div>
+        <div class="alabel" style="margin-top:14px"><span>Audio delay</span><b id="aDelayVal">0 ms</b></div>
+        <div class="arow"><button type="button" id="aDelayDn">&minus;10</button><input type="range" id="aDelay" class="bigslider" min="0" max="1000" step="10" value="0"><button type="button" id="aDelayUp">+10</button></div>
+        <div class="small">Holds the sound back so it lines up with a picture that arrives late. If you hear the voice before the lips move, add delay. It applies to the stream and the recording.</div>
+      </div>
+      <div class="acol">
+        <div class="alabel"><span>Microphone level</span><b id="aDb">-</b><i id="aClip" class="clipdot" title="Lights up if the sound is clipping">CLIP</i></div>
+        <div class="lvl big"><div class="lvlbar" id="aBar"><i id="aBarPk"></i></div>
+          <div class="lvlscale"><span style="left:0%">-60</span><span style="left:33.3%">-40</span><span style="left:66.7%">-20</span><span style="left:85%">-9</span><span style="right:0">0 dB</span></div></div>
+        <div class="zones"><span class="zq">Quiet</span><span class="zg">Good for speaking</span><span class="zl">Loud</span></div>
+        <div class="alabel" style="margin-top:12px"><span>What the stream hears</span></div>
+        <div class="obars"><div class="mbar" id="aL"><i id="aLPk"></i></div><div class="mbar" id="aR"><i id="aRPk"></i></div></div>
+        <label class="chk" style="margin-top:10px"><input type="checkbox" id="aSpk"> Also play video sound on this PC's speakers</label>
+        <div class="arow" style="grid-template-columns:1fr"><input type="range" id="aSpkVol" class="bigslider" min="0" max="100" step="5" value="100"></div>
+      </div>
+    </div>`;
+  $('dockPanel').appendChild(el);
+  audioPane = el;
+  const gain = (d) => { setGain(camDraft.gain + d); commitCamKey('gain'); };
+  $('aGain').oninput = () => { setGain(Number($('aGain').value)); commitCamKey('gain'); };
+  $('aGainDn').onclick = () => gain(-1); $('aGainUp').onclick = () => gain(1);
+  $('aGainReset').onclick = () => { setGain(0); commitCamKey('gain'); };
+  $('aSmart').onclick = () => $('btnSmart').click();
+  const delay = (ms) => { camDraft.delay = Math.max(0, Math.min(1000, Math.round(ms / 10) * 10)); applyDelay(); commitCamKey('delay'); syncAudioPanel(); };
+  $('aDelay').oninput = () => delay(Number($('aDelay').value));
+  $('aDelayDn').onclick = () => delay((camDraft.delay || 0) - 10); $('aDelayUp').onclick = () => delay((camDraft.delay || 0) + 10);
+  $('aSpk').onchange = () => { camDraft.vidSpeakers = $('aSpk').checked; applyMonitor(); commitCamKey('vidSpeakers'); };
+  $('aSpkVol').oninput = () => { camDraft.spkVol = Number($('aSpkVol').value); applyMonitor(); commitCamKey('spkVol'); };
+  $('aClose').onclick = closeAudioPanel;
+}
+function syncAudioPanel() {
+  if (!audioPane) return;
+  const g = camDraft.gain, d = camDraft.delay || 0;
+  $('aGain').value = g; $('aGainVal').textContent = (g > 0 ? '+' : '') + g + ' dB';
+  $('aDelay').value = d; $('aDelayVal').textContent = d + ' ms';
+  $('aSpk').checked = !!camDraft.vidSpeakers; $('aSpkVol').value = camDraft.spkVol;
+}
+function paintAudioPanel() {
+  paintBar($('aBar'), $('aBarPk'), lv.inL, lv.inPk);
+  paintBar($('aL'), $('aLPk'), lv.l, lv.pkL); paintBar($('aR'), $('aRPk'), lv.r, lv.pkR);
+  $('aDb').textContent = audioTrack ? `${Math.round(lv.inL)} dB` : 'no audio source';
+  $('aClip').classList.toggle('on', lv.inPk > -1.5);
+  $('aSmart').textContent = $('btnSmart').textContent;
+}
+function openAudioPanel() {
+  if (view !== 'Show') return;
+  if (!audioPane) buildAudioPane();
+  if (dockTab !== 'Audio') audioPrevTab = dockTab;
+  const dockVisible = $('dock').offsetParent !== null;
+  setDock('Audio');
+  if (dockVisible) { audioPane.classList.remove('float'); if (audioPane.parentNode !== $('dockPanel')) $('dockPanel').appendChild(audioPane); }
+  else { audioPane.classList.add('float'); document.body.appendChild(audioPane); }
+  audioPane.hidden = false; syncAudioPanel();
+}
+function closeAudioPanel() {
+  if (!audioPane) return;
+  audioPane.hidden = true; audioPane.classList.remove('float'); if (audioPane.parentNode !== $('dockPanel')) $('dockPanel').appendChild(audioPane);
+  setDock(audioPrevTab || '');
+}
+// Double-click any audio bar: the Output bars at the top, or the microphone level bar in Settings.
+[document.querySelector('.meters'), $('meterBar') && $('meterBar').closest('.lvl')].forEach((el) => {
+  if (!el) return;
+  el.addEventListener('dblclick', () => { if (view === 'Settings') setView('Show'); openAudioPanel(); });
+  el.title = (el.title ? el.title + ' - ' : '') + 'Double-click for the audio panel';
+});
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && audioPane && !audioPane.hidden) closeAudioPanel(); });
+
 // ----- input volume (gain) and the smart set -----
 function setGain(db) {
   db = Math.max(-20, Math.min(30, Math.round(db * 2) / 2));
   camDraft.gain = db; $('gainRange').value = db;
   $('gainVal').textContent = (db > 0 ? '+' : '') + db + ' dB';
-  applyGain(); updateSaveBar();
+  applyGain(); updateSaveBar(); if (typeof syncAudioPanel === 'function') syncAudioPanel();
 }
 $('gainRange').oninput = () => setGain(Number($('gainRange').value));
 $('btnGainReset').onclick = () => setGain(0);
@@ -270,6 +443,7 @@ function meterTick() {
   lv.l = fall(lv.l, ol); lv.r = fall(lv.r, or);
   [lv.pkL, lv.pkLT] = holdPeak(lv.pkL, lv.pkLT, ol, nowMs); [lv.pkR, lv.pkRT] = holdPeak(lv.pkR, lv.pkRT, or, nowMs);
   paintBar($('mL'), $('pkL'), lv.l, lv.pkL); paintBar($('mR'), $('pkR'), lv.r, lv.pkR);
+  if (audioPaneOpen()) paintAudioPanel();
   if (view === 'Settings' && settingsPage === 'cam') {
     paintBar($('meterBar'), $('meterPk'), lv.inL, lv.inPk);
     const zone = lv.inL > METER.red ? 'too loud' : lv.inL > METER.yellow ? 'good' : lv.inL > -50 ? 'low' : 'very quiet';
@@ -543,7 +717,7 @@ function renderVerses() {
     bible.verses.forEach((v) => {
       const row = document.createElement('div');
       row.className = 'verserow'; row.dataset.v = v.verse;
-      row.innerHTML = `<b>${v.verse}</b><span>${esc(v.text)}</span>`;
+      row.innerHTML = `<b>${v.verse}</b><span${v.text ? '' : ' class="omit"'}>${v.text ? esc(v.text) : '(this verse is not in this translation)'}</span>`;
       row.onclick = (e) => onVerse(v.verse, e);
       box.appendChild(row);
     });
@@ -561,7 +735,7 @@ function updateVerseSel() {
 }
 function selectionPayload() {
   if (!bible.a) return null;
-  const vs = bible.verses.filter((x) => x.verse >= bible.a && x.verse <= bible.b);
+  const vs = bible.verses.filter((x) => x.verse >= bible.a && x.verse <= bible.b && x.text);
   if (!vs.length) return null;
   return {
     ref: `${bible.book} ${bible.chapter}:${bible.a}${bible.b > bible.a ? '-' + bible.b : ''}`,
@@ -571,6 +745,7 @@ function selectionPayload() {
 }
 // A verse already on the Output is swapped in place (no SEND); otherwise it goes to Preview as before.
 function pushVerse(ref, text, trans) {
+  noteVerseUse(ref, trans);
   if ($('bibleFollow').checked && liveHasVerse()) followLiveVerse(ref, text, trans);
   else addVerse(ref, text, trans);
 }
@@ -592,6 +767,121 @@ $('bibleTrans').onchange = async () => {
   await loadVerses();
   if (bible.a) sendSelection();
 };
+// ----- Bible translations: download the ones you want, and choose which ones show in the finder -----
+// The list comes from the main process: every translation that exists, and whether it is on this computer (downloaded) or only online.
+// A translation can only be shown once it is usable: downloaded, or one of the four the online service has.
+const BIBLE_USUAL = ['KJV', 'WEB', 'ASV', 'BBE', 'EHV', 'NIV'];
+let bibleCatalog = [];
+const bibleBusy = new Set();
+const bibleUsable = () => bibleCatalog.filter((t) => t.offline || t.online);
+function visibleBibleIds() {
+  const have = bibleUsable().map((t) => t.id), stored = readStore('bibleVisible', null);
+  let ids = Array.isArray(stored) ? stored.filter((id) => have.includes(id)) : BIBLE_USUAL.filter((id) => have.includes(id));
+  if (!ids.length && have.length) ids = [have.includes('KJV') ? 'KJV' : have[0]];
+  return ids;
+}
+function rebuildBibleTrans() {
+  const sel = $('bibleTrans');
+  if (!sel || !bibleCatalog.length) return;
+  const ids = visibleBibleIds(), cur = String(sel.value || '').toUpperCase();
+  sel.innerHTML = '';
+  ids.forEach((id) => { const t = bibleCatalog.find((x) => x.id === id), o = document.createElement('option'); o.value = id.toLowerCase(); o.textContent = id; o.title = t ? t.name : id; sel.appendChild(o); });
+  const keep = ids.includes(cur) ? cur : ids[0];
+  sel.value = keep.toLowerCase();
+  if (keep !== cur && bible.chapter) loadVerses().catch(() => {});
+}
+function saveBibleVisible(ids) { try { localStorage.setItem('bibleVisible', JSON.stringify(ids)); } catch (e) { /* ignore */ } }
+function setBibleVisible(ids) { saveBibleVisible(ids); rebuildBibleTrans(); renderBibleSettings(); }
+async function refreshBibles() {
+  try { const r = await window.api.biblesList(); if (r && r.ok) { bibleCatalog = r.translations; rebuildBibleTrans(); renderBibleSettings(); } } catch (e) { /* keep the built-in four */ }
+}
+const bibleInfo = (t) => { const el = $('bibleAddInfo'); if (el) el.textContent = t; };
+async function downloadBible(id) { // one translation, from GitHub. It starts showing straight away, because it was picked on purpose.
+  if (bibleBusy.has(id)) return false;
+  bibleBusy.add(id); renderBibleSettings();
+  let r = null; try { r = await window.api.biblesDownload(id); } catch (e) { r = { ok: false, error: e.message }; }
+  bibleBusy.delete(id);
+  if (!r || !r.ok) { bibleInfo(`${id}: ${(r && r.error) || 'the download did not work.'}`); renderBibleSettings(); return false; }
+  saveBibleVisible([...new Set(visibleBibleIds().concat(id))]);
+  await refreshBibles();
+  bibleInfo(`${id} downloaded. It is now showing in the Bible finder.`);
+  return true;
+}
+function renderBibleSettings() {
+  const box = $('bibleList'); if (!box) return;
+  const vis = new Set(visibleBibleIds());
+  box.innerHTML = '';
+  bibleCatalog.forEach((t) => {
+    const usable = t.offline || t.online, busy = bibleBusy.has(t.id);
+    const lab = document.createElement('label'); lab.className = (vis.has(t.id) ? 'on' : '') + (usable ? '' : ' gone');
+    lab.title = t.name + (t.pd ? ' (public domain)' : ' (copyrighted)');
+    const tags = (t.offline ? '<span class="tag off">ON THIS PC</span>' : t.online ? '<span class="tag">ONLINE</span>' : '<span class="tag">NOT DOWNLOADED</span>') + (t.pd ? ' <span class="tag pd">PUBLIC DOMAIN</span>' : '');
+    lab.innerHTML = `<input type="checkbox" ${vis.has(t.id) ? 'checked' : ''} ${usable ? '' : 'disabled'}><b>${esc(t.id)}</b><span class="nm">${esc(t.name)}</span><span>${tags}${!t.offline && t.inRepo ? ` <button type="button" class="dl" ${busy ? 'disabled' : ''}>${busy ? 'Downloading...' : 'Download'}</button>` : ''}</span>`;
+    const cb = lab.querySelector('input'); cb.onchange = (e) => {
+      const now = new Set(visibleBibleIds());
+      if (e.target.checked) now.add(t.id); else now.delete(t.id);
+      if (!now.size) { e.target.checked = true; return; } // at least one must stay
+      setBibleVisible(bibleUsable().map((x) => x.id).filter((id) => now.has(id)));
+    };
+    const dl = lab.querySelector('.dl'); if (dl) { dl.dataset.id = t.id; dl.onclick = (e) => { e.preventDefault(); e.stopPropagation(); downloadBible(t.id); }; }
+    box.appendChild(lab);
+  });
+  const all = $('btnBibleDlAll'); if (all) { const n = bibleCatalog.filter((t) => !t.offline && t.inRepo).length; all.disabled = !n || bibleBusy.size > 0; all.textContent = n ? `Download all (${n} more, about ${n * 5} MB)` : 'Everything is downloaded'; }
+  const info = $('bibleAddInfo'); if (info && !info.textContent) info.textContent = `${bibleCatalog.filter((t) => t.offline).length} translations are on this computer. ${vis.size} showing.`;
+}
+window.api.on('bibles:progress', (p) => {
+  if (p && p.pct !== undefined) { const b = document.querySelector(`#bibleList .dl[data-id="${p.id}"]`); if (b) b.textContent = p.pct >= 100 ? 'Saving...' : `${p.pct}%`; }
+  else if (p && p.total) bibleInfo(`Adding ${p.done} of ${p.total} (${p.id})...`);
+});
+$('btnBibleUsual').onclick = () => setBibleVisible(BIBLE_USUAL.filter((id) => bibleUsable().some((t) => t.id === id)));
+$('btnBibleAll').onclick = () => setBibleVisible(bibleUsable().map((t) => t.id));
+$('btnBibleDlAll').onclick = async () => {
+  const todo = bibleCatalog.filter((t) => !t.offline && t.inRepo).map((t) => t.id);
+  let ok = 0, bad = 0;
+  for (const id of todo) { bibleInfo(`Downloading ${id} (${ok + bad + 1} of ${todo.length})...`); if (await downloadBible(id)) ok++; else { bad++; if (bad >= 3) break; } } // stop if it keeps failing
+  bibleInfo(`${ok} downloaded${bad ? `, ${bad} did not work (see the message above, then try again)` : ''}. Tick the ones you want showing.`);
+};
+$('btnBibleAdd').onclick = async () => { // the same thing from a folder on this computer, for when there is no internet
+  const btn = $('btnBibleAdd');
+  btn.disabled = true; bibleInfo('Choose the folder...');
+  let r = null; try { r = await window.api.biblesImport(); } catch (e) { r = { ok: false, error: e.message }; }
+  btn.disabled = false;
+  if (!r || !r.ok) { bibleInfo('That did not work: ' + ((r && r.error) || 'unknown problem')); return; }
+  if (r.canceled) { bibleInfo(''); renderBibleSettings(); return; }
+  if (!r.found) { bibleInfo('No Bible files were found in that folder. Pick the folder that holds the translation folders (like KJV, NIV, EHV).'); return; }
+  saveBibleVisible([...new Set(visibleBibleIds().concat((r.added || []).filter((id) => BIBLE_USUAL.includes(id))))]); // a folder can hold many: only the usual ones start out showing
+  await refreshBibles();
+  bibleInfo(`Added ${r.added.length} translation${r.added.length === 1 ? '' : 's'}${r.skipped.length ? ` (${r.skipped.length} could not be used: ${r.skipped.map((x) => x.id).join(', ')})` : ''}. Showing: ${visibleBibleIds().join(', ')}.`);
+};
+// The EHV may be quoted up to 1,000 verses without written permission. Count the different EHV verses shown in a service and say so near the limit.
+const ehvSeen = new Set(); let ehvWarned = 0;
+function noteVerseUse(ref, trans, n) {
+  if (String(trans || '').toUpperCase() !== 'EHV') return;
+  const m = /^(.+?)\s+(\d+):(\d+)(?:-(?:(\d+):)?(\d+))?$/.exec(String(ref || '').replace(/\s*\(.*\)\s*$/, '').trim());
+  if (m && (!m[4] || Number(m[4]) === Number(m[2]))) { const v2 = m[5] ? Number(m[5]) : Number(m[3]); for (let v = Number(m[3]); v <= v2 && v < Number(m[3]) + 200; v++) ehvSeen.add(`${m[1]} ${m[2]}:${v}`); }
+  else for (let i = 0; i < (n || 1); i++) ehvSeen.add(`${ref}#${i}`);
+  const c = ehvSeen.size;
+  if (c >= 1000 && ehvWarned < 2) { ehvWarned = 2; banner(`EHV: about ${c} different verses have been shown this service. The EHV allows up to 1,000 without written permission, so stop using it for the rest of this service.`); }
+  else if (c >= 900 && ehvWarned < 1) { ehvWarned = 1; banner(`EHV: about ${c} different verses shown this service. The EHV allows up to 1,000 without written permission.`); }
+}
+refreshBibles();
+// Picking a saved verse also moves the finder (translation, book, chapter and the verses) to that passage.
+async function goToSaved(v) {
+  try {
+    const m = /^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$/.exec(String(v.ref || '').trim());
+    if (!m) return;
+    const book = BOOKS.find((x) => x[0].toLowerCase() === m[1].toLowerCase());
+    if (!book) return;
+    const sel = $('bibleTrans'), opt = [...sel.options].find((o) => o.value.toLowerCase() === String(v.trans || '').toLowerCase());
+    if (opt) sel.value = opt.value;
+    if (bible.book !== book[0]) selectBook(book[0]);
+    await selectChapter(Number(m[2]));
+    bible.a = Number(m[3]); bible.b = m[4] ? Math.max(Number(m[4]), bible.a) : bible.a;
+    updateVerseSel(); scrollToVerse(bible.a);
+    const bk = $('bookList').querySelector('.bookrow.sel'); if (bk) bk.scrollIntoView({ block: 'nearest' });
+    const ch = $('chapList').querySelector('button.sel'); if (ch) ch.scrollIntoView({ block: 'nearest' });
+  } catch (e) { /* the verse still went to Preview */ }
+}
 function renderSaved() {
   const box = $('savedList');
   box.innerHTML = '';
@@ -603,6 +893,7 @@ function renderSaved() {
     row.onclick = (e) => {
       if (e.target.tagName === 'I') { savedVerses.splice(idx, 1); renderSaved(); return; }
       pushVerse(v.ref, v.text, v.trans);
+      goToSaved(v); // and the finder moves to that passage, so the next verses are right there
     };
     box.appendChild(row);
   });
@@ -620,6 +911,7 @@ let dockTab = '';
 function setDock(tab) {
   dockTab = tab;
   ['Bible', 'Media', 'Lower', 'Web'].forEach((t) => { $('pane' + t).hidden = dockTab !== t; });
+  const ap = document.getElementById('paneAudio'); if (ap && tab !== 'Audio') ap.hidden = true;
   document.querySelectorAll('#dockTabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === dockTab));
   if (dockTab === 'Lower') $('msgA').focus();
 }
@@ -642,6 +934,7 @@ function showPage(p) {
   if (p === 'media') showMediaSettings();
   if (p === 'screens') renderScreenManager();
   if (p === 'qr') loadQrFields();
+  if (p === 'bible') renderBibleSettings();
 }
 function openSettings(p) { setView('Settings'); showPage(p || settingsPage); }
 document.querySelectorAll('.settingsnav button').forEach((b) => { b.onclick = () => showPage(b.dataset.page); });
@@ -758,8 +1051,9 @@ $('btnTech').onclick = () => {
   const say = (t) => ({ ok: false, error: t });
   const OPS = {
     state: () => ({
-      ok: true, tech: !!techActive, minutes: Number($('cardMinutes').value) || 5,
+      ok: true, tech: !!techActive, viewers: viewerCount, minutes: Number($('cardMinutes').value) || 5,
       service: !$('qcService').hidden, give: !$('qcGive').hidden,
+      translations: visibleBibleIds().map((id) => ({ id: id.toLowerCase(), label: id })),
       clips: clips.filter((c) => c.ready && !c.bad).map((c) => ({ id: c.id, name: c.name, kind: c.kind })),
     }),
     clear: () => { $('btnClear').click(); return { ok: true }; },
@@ -782,14 +1076,15 @@ $('btnTech').onclick = () => {
       log('REMOTE message'); return { ok: true };
     },
     verse: async (a) => {
-      const ref = String(a.ref || '').trim().slice(0, 80), trans = ['kjv', 'web', 'asv', 'bbe'].includes(a.trans) ? a.trans : 'kjv';
+      const ok = visibleBibleIds().map((x) => x.toLowerCase()); if (!ok.length) ok.push('kjv');
+      const ref = String(a.ref || '').trim().slice(0, 80), trans = ok.includes(a.trans) ? a.trans : ok[0];
       if (!ref) return say('Type a verse first.');
       const r = await window.api.bibleFetch(ref, trans);
       if (!r || !r.ok) return say((r && r.error) || 'Could not find that verse.');
       const d = r.data || r; // the answer may come wrapped
       const text = d.text, label = d.reference || ref, tr = d.translation || trans.toUpperCase();
       if (!text) return say('Could not find that verse.');
-      endTech(false);
+      endTech(false); noteVerseUse(label, tr, Array.isArray(d.verses) ? d.verses.length : 1);
       if (liveHasVerse()) followLiveVerse(label, text, tr);
       else { addVerse(label, text, tr); const it = preview.items.find((i) => i.type === 'verse'); if (it) sendItemNow(it); }
       log('REMOTE verse: ' + label); return { ok: true };
@@ -810,7 +1105,9 @@ $('btnTech').onclick = () => {
     catch (e) { out = say('That did not work: ' + e.message); }
     window.api.remoteReply(m.id, out);
   });
-  // Camera share for Redcam: while Redcam is watching, send it a small live copy of the raw camera picture (about 15 a second).
+  // After a crash the recording that was being written is repaired in the background; say so once, calmly.
+window.api.on('recording:repaired', (m) => { const n = (m && m.files) || []; if (n.length) banner(`Redcast was closed in the middle of a recording last time. ${n.length > 1 ? 'The recordings were' : 'The recording was'} saved and fixed so you can skip through ${n.length > 1 ? 'them' : 'it'}: ${n.join(', ')}`); });
+// Camera share for Redcam: while Redcam is watching, send it a small live copy of the raw camera picture (about 15 a second).
 // When nobody is watching this does nothing at all.
 {
   const cs = document.createElement('canvas'); cs.width = 640; cs.height = 360;
@@ -835,7 +1132,7 @@ $('btnTech').onclick = () => {
     pinBox().value = remotePin;
     pinBox().oninput = () => {
       const v = pinBox().value.replace(/\D/g, '').slice(0, 4); pinBox().value = v;
-      if (/^\d{4}$/.test(v)) { remotePin = v; try { localStorage.setItem('remotePin', v); } catch (e) { /* ignore */ } window.api.remoteSetPin(v); }
+      if (/^\d{4}$/.test(v)) { remotePin = v; try { localStorage.setItem('remotePin', v); } catch (e) { /* ignore */ } window.api.remoteSetPin(v); if (typeof refreshRemoteInfo === 'function') refreshRemoteInfo(); }
     };
   }
 }
@@ -919,15 +1216,22 @@ function updateLiveStats() {
   const where = currentDest === 'youtube' ? 'YouTube' + (ytState.channel ? ' - ' + ytState.channel : '') : currentDest === 'rtmp' ? 'Custom stream address' : '';
   const what = rec ? 'Recording' : test ? 'Test recording' : 'On Air';
   const healthy = ff.running && ff.speed > 0.95;
-  const parts = [`${healthy ? what : (rec ? 'Recording trouble' : 'Stream trouble')}${where ? ' - ' + where : ''}`, fmtTime((Date.now() - streamStart) / 1000)];
+  const head = `${healthy ? what : (rec ? 'Recording trouble' : 'Stream trouble')}${where ? ' - ' + where : ''}`;
+  // What an operator needs while live: the state, how long, and how many are watching. The numbers appear on their own only when something is wrong.
+  const simple = [head, fmtTime((Date.now() - streamStart) / 1000)];
+  if (viewerCount !== null && !rec && !test) simple.push(`Watching ${viewerCount}`);
+  const tech = [];
   if (ff.running) {
-    if (!rec && !test) parts.push(`Upload ${(Math.round(ff.bitrate || 0) / 1000).toFixed(1)} Mbps`);
-    parts.push(`${Math.round(ff.fps || 0)} fps`, `Lost frames: ${ff.drop || 0}`);
+    if (!rec && !test) tech.push(`Upload ${(Math.round(ff.bitrate || 0) / 1000).toFixed(1)} Mbps`);
+    tech.push(`${Math.round(ff.fps || 0)} fps`, `Lost frames: ${ff.drop || 0}`);
   }
-  parts.push(`Computer ${Math.round(cpu)}%`);
-  if (outMode() === 'both' && !rec && !test) parts.push('Backup saving');
-  const line = parts.join('   ');
-  box.textContent = line; box.classList.toggle('trouble', !healthy); box.hidden = false;
+  tech.push(`Computer ${Math.round(cpu)}%`);
+  if (outMode() === 'both' && !rec && !test) tech.push('Backup saving');
+  const busy = cpu >= 90;
+  const shown = healthy ? (busy ? simple.concat(['Computer busy']) : simple) : simple.concat(tech);
+  const line = shown.join('   ');
+  box.textContent = line; box.title = simple.concat(tech).join('   '); // the full numbers are still there when you hover
+  box.classList.toggle('trouble', !healthy || busy); box.hidden = false;
   document.title = 'Redcast - ' + line;
 }
 function updatePills() {
@@ -1052,25 +1356,26 @@ function rootFor(slot) {
 }
 
 function ctlEl(slot, spec) {
-  const st = looks[slot];
+  // Saving a look replaces the look object with a fresh copy, so a control must never hold on to the object it saw when it was built:
+  // it always reads and writes looks[slot] as it is right now. (Holding on to the old one made most changes after the first one vanish.)
   const wrap = mk('div', 'ctl');
   let input;
   if (spec.t === 'check') {
-    const l = mk('label', 'check'); input = mk('input'); input.type = 'checkbox'; input.checked = !!st[spec.k];
+    const l = mk('label', 'check'); input = mk('input'); input.type = 'checkbox'; input.checked = !!looks[slot][spec.k];
     l.appendChild(input); l.appendChild(document.createTextNode(' ' + spec.l)); wrap.appendChild(l);
-    input.onchange = () => { st[spec.k] = input.checked; saveLook(slot); };
+    input.onchange = () => { looks[slot][spec.k] = input.checked; saveLook(slot); };
     return wrap;
   }
   wrap.appendChild(mk('label', '', spec.l));
   if (spec.t === 'select') {
-    input = mk('select'); spec.opts.forEach(([v, n]) => input.add(new Option(n, v))); input.value = st[spec.k] === null ? '' : st[spec.k];
-    input.onchange = () => { st[spec.k] = input.value; saveLook(slot); };
+    input = mk('select'); spec.opts.forEach(([v, n]) => input.add(new Option(n, v))); input.value = looks[slot][spec.k] === null ? '' : looks[slot][spec.k];
+    input.onchange = () => { looks[slot][spec.k] = input.value; saveLook(slot); };
   } else if (spec.t === 'range') {
-    input = mk('input'); input.type = 'range'; input.min = spec.min; input.max = spec.max; input.step = spec.step; input.value = st[spec.k];
-    input.oninput = () => { st[spec.k] = Number(input.value); saveLook(slot); };
+    input = mk('input'); input.type = 'range'; input.min = spec.min; input.max = spec.max; input.step = spec.step; input.value = looks[slot][spec.k];
+    input.oninput = () => { looks[slot][spec.k] = Number(input.value); saveLook(slot); };
   } else {
-    input = mk('input'); input.type = 'color'; input.value = st[spec.k];
-    input.oninput = () => { st[spec.k] = input.value; saveLook(slot); };
+    input = mk('input'); input.type = 'color'; input.value = looks[slot][spec.k];
+    input.oninput = () => { looks[slot][spec.k] = input.value; saveLook(slot); };
   }
   wrap.appendChild(input);
   return wrap;
@@ -1194,12 +1499,13 @@ function galleryEl(slot) {
   return wrap;
 }
 function shapeEl(slot) {
-  const st = looks[slot], isName = slot === 'name';
+  const isName = slot === 'name';
   const opts = (isName ? NAME_PRESETS : PRESETS).map((p) => [p.id, p.name]);
   const wrap = mk('div', 'ctl'); wrap.appendChild(mk('label', '', isName ? 'Plate layout' : 'Shape of the bar'));
-  if (st.preset === 'image') opts.unshift(['image', 'Picture']);
-  const sel = mk('select'); opts.forEach(([v, n]) => sel.add(new Option(n, v))); sel.value = st.preset;
+  if (looks[slot].preset === 'image') opts.unshift(['image', 'Picture']);
+  const sel = mk('select'); opts.forEach(([v, n]) => sel.add(new Option(n, v))); sel.value = looks[slot].preset;
   sel.onchange = () => {
+    const st = looks[slot]; // the look as it is now, not as it was when this control was built
     if (st.preset === 'image' && sel.value !== 'image') { st.bgId = null; st.showText = true; st.opacity = LOOK_DEFAULTS[slot].opacity; }
     st.preset = sel.value; const p = PRESETS.find((x) => x.id === sel.value); st.radius = p ? p.radius : 0;
     if (isName && SHAPE_ANIM[sel.value]) st.anim = SHAPE_ANIM[sel.value]; // each shape arrives its own way (change it below if you like)
@@ -1585,7 +1891,8 @@ function clipTile(c, ext) { // ext = the smaller pick-list on the External page 
   const t = document.createElement('div');
   t.className = 'clip' + (c.id === selClipId ? ' sel' : '');
   t.dataset.id = c.id;
-  const pic = c.thumb ? `<img src="${c.thumb.src}" alt="">` : '<div class="ph">Loading...</div>';
+  const badge = c.kind === 'video' ? `<span class="ctype video">&#9654; VIDEO${c.ready && !c.bad && c.dur ? ' ' + fmtMs(c.dur) : ''}</span>` : '<span class="ctype photo">&#9635; PHOTO</span>'; // told apart at a glance
+  const pic = `<div class="cpic">${c.thumb ? `<img src="${c.thumb.src}" alt="">` : '<div class="ph">Loading...</div>'}${badge}</div>`;
   const meta = c.bad ? 'Could not open' : c.ready ? `Ready${c.kind === 'video' ? ' - ' + fmtMs(c.dur) : ' - photo'}` : 'Loading...';
   t.innerHTML = `${pic}<div class="cname" title="${esc(c.name)}">${esc(c.name)}</div><div class="cmeta ${c.ready && !c.bad ? 'ok' : ''}">${c.ready && !c.bad ? '&#10003; ' : ''}${meta}</div>${!ext && c.kind === 'video' ? '<button class="cq">+ Queue</button>' : ''}${!ext && !c.fromFolder ? '<i title="Remove">x</i>' : ''}<span class="onscr">On screen</span>`;
   t.onclick = (e) => {
@@ -1749,7 +2056,7 @@ function updateMediaUI() {
 function fmtMs(s) { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 
 // ---------- Web page: shown on the stream and/or an external screen, and used with the mouse and keyboard from here ----------
-const web = { on: false, url: '', title: '', loading: false, error: '', bmp: null, ptr: null, target: 'stream' };
+const web = { on: false, url: '', title: '', loading: false, error: '', bmp: null, ptr: null, target: 'stream', place: (['full', 'tl', 'tr', 'bl', 'br', 'tle', 'tre', 'ble', 'bre'].includes(readStore('webPlace', 'full')) ? readStore('webPlace', 'full') : 'full') };
 let webSeq = 0, webShown = 0;
 function drawWebFrame(ctx, x, y, w, h) {
   ctx.fillStyle = '#000'; ctx.fillRect(x, y, w, h);
@@ -1761,7 +2068,71 @@ function drawWebFrame(ctx, x, y, w, h) {
     ctx.fillText(web.error ? 'The page did not load' : web.loading ? 'Loading...' : 'Type a web address and press Load', x + w / 2, y + h / 2); ctx.textAlign = 'left';
   }
 }
-drawWebItem = (ctx, it) => drawWebFrame(ctx, it.x, it.y, it.w, it.h);
+// Where the web page sits on the Output: full screen, or a corner with the camera behind it.
+// Places: tl tr bl br = a corner with a small margin; tle tre ble bre = the same corner snapped right to the edges ("e" for edge).
+function webCornerRect(place, W, H) {
+  if (!place || place === 'full') return { x: 0, y: 0, w: W, h: H };
+  const w = W * 0.38, h = H * 0.38, m = place.length === 3 ? 0 : W * 0.025; // snapped to the edge: no margin
+  return { x: place[1] === 'l' ? m : W - m - w, y: place[0] === 't' ? m : H - m - h, w, h };
+}
+// A box with chosen corner radii [top-left, top-right, bottom-right, bottom-left]. A box snapped to the screen edge keeps square
+// corners where it touches the edge and rounds only the one inner corner, so it looks like part of the picture, not a floating card.
+function cornerPath(ctx, x, y, w, h, r) {
+  const [a, b, c, d] = r.map((v) => Math.max(0, Math.min(v, w / 2, h / 2)));
+  ctx.beginPath(); ctx.moveTo(x + a, y);
+  ctx.lineTo(x + w - b, y); if (b) ctx.arcTo(x + w, y, x + w, y + b, b); else ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h - c); if (c) ctx.arcTo(x + w, y + h, x + w - c, y + h, c); else ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x + d, y + h); if (d) ctx.arcTo(x, y + h, x, y + h - d, d); else ctx.lineTo(x, y + h);
+  ctx.lineTo(x, y + a); if (a) ctx.arcTo(x, y, x + a, y, a); else ctx.lineTo(x, y);
+  ctx.closePath();
+}
+function webCornerRadii(place, rad) { // order: top-left, top-right, bottom-right, bottom-left
+  if (place.length !== 3) return [rad, rad, rad, rad];
+  const r = [0, 0, 0, 0];
+  r[{ tl: 2, tr: 3, bl: 1, br: 0 }[place.slice(0, 2)]] = rad; // only the corner farthest from the screen corner is rounded
+  return r;
+}
+// How the page looks for a placement: where it is and how big (as fractions of the picture), how round its corners are, and how strong its
+// outline and shadow are. Full screen has no outline, no shadow and square corners. Moving from one placement to another blends all of these.
+const WEB_GLIDE_MS = 420;
+function webTarget(place) {
+  if (!place || place === 'full') return { fx: 0, fy: 0, fw: 1, fh: 1, rad: [0, 0, 0, 0], border: 0, shadow: 0 };
+  const r = webCornerRect(place, 1, 1), rad = place.length === 3 ? 0.012 : 0.008;
+  return { fx: r.x, fy: r.y, fw: r.w, fh: r.h, rad: webCornerRadii(place, rad), border: 1, shadow: 1 };
+}
+const webEase = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2); // slow, quick, slow
+function webStateNow(it) { // where the page is at this very moment (it is part-way if it is gliding)
+  const to = webTarget(it.place), g = it.placeAnim;
+  if (!g) return to;
+  const t = Math.max(0, Math.min(1, (performance.now() - g.t0) / g.ms));
+  if (t >= 1) { delete it.placeAnim; return to; }
+  const e = webEase(t), L = (p, q) => p + (q - p) * e;
+  return { fx: L(g.from.fx, to.fx), fy: L(g.from.fy, to.fy), fw: L(g.from.fw, to.fw), fh: L(g.from.fh, to.fh), rad: to.rad.map((v, i) => L(g.from.rad[i], v)), border: L(g.from.border, to.border), shadow: L(g.from.shadow, to.shadow) };
+}
+function setWebPlaceLive(place) { // the page is on the Output: slide and scale it from where it is now (even if it was already moving) to the new place
+  const lb = liveBaseItem();
+  if (!lb || lb.type !== 'web' || lb.place === place) return;
+  const from = webStateNow(lb);
+  lb.placeAnim = { from, t0: performance.now(), ms: WEB_GLIDE_MS };
+  lb.place = place;
+}
+drawWebItem = (ctx, it) => {
+  const s = webStateNow(it);
+  if (s.fw >= 0.999 && s.fh >= 0.999) { drawWebFrame(ctx, it.x, it.y, it.w, it.h); return; }
+  const x = it.x + s.fx * it.w, y = it.y + s.fy * it.h, w = s.fw * it.w, h = s.fh * it.h, radii = s.rad.map((v) => v * it.w);
+  ctx.save(); ctx.shadowColor = `rgba(0,0,0,${0.55 * s.shadow})`; ctx.shadowBlur = it.w * 0.012 * s.shadow; ctx.fillStyle = '#000'; cornerPath(ctx, x, y, w, h, radii); ctx.fill(); ctx.restore();
+  ctx.save(); cornerPath(ctx, x, y, w, h, radii); ctx.clip(); drawWebFrame(ctx, x, y, w, h); ctx.restore();
+  if (s.border > 0.01) { ctx.save(); ctx.lineWidth = it.w * 0.003; ctx.strokeStyle = `rgba(255,255,255,${0.85 * s.border})`; cornerPath(ctx, x, y, w, h, radii); ctx.stroke(); ctx.restore(); }
+};
+function setWebPlaceUI() { document.querySelectorAll('#webPlaceGrid button').forEach((x) => x.classList.toggle('on', x.dataset.p === web.place)); }
+document.querySelectorAll('#webPlaceGrid button').forEach((b) => {
+  b.onclick = () => {
+    web.place = b.dataset.p; try { localStorage.setItem('webPlace', JSON.stringify(web.place)); } catch (e) { /* ignore */ }
+    setWebPlaceUI();
+    setWebPlaceLive(web.place); // already on the Output: it slides and scales there
+  };
+});
+setWebPlaceUI();
 function drawWebRing(ctx, cv) { // a small ring where the mouse is, drawn only on this operator preview, never on the stream or the external screen
   const p = web.ptr; if (!p || p.cv !== cv) return;
   const k = cv.width / 1920;
@@ -1800,6 +2171,40 @@ function slidesUrl(raw) {
   if (!m) return raw;
   return `https://docs.google.com/presentation/d/${m[1] || ''}${m[2]}/embed?start=false&loop=false&rm=minimal`;
 }
+// ----- Next-slide preview: the picture of the slide that comes after the one on the Output (read from the deck by the main process) -----
+const nextSlide = { state: 'idle', done: 0, total: 0, index: -1, url: '', has: false };
+function setNextPicture(buf) {
+  if (nextSlide.url) { URL.revokeObjectURL(nextSlide.url); nextSlide.url = ''; }
+  nextSlide.has = !!buf;
+  if (buf) nextSlide.url = URL.createObjectURL(new Blob([new Uint8Array(buf)], { type: 'image/jpeg' })); // the bytes of a small JPEG
+}
+function renderNextSlide() {
+  const s = nextSlide;
+  let msg = '', num = '';
+  if (s.state === 'scanning') msg = s.done > 1 ? `Reading the slides... ${s.done}` : 'Reading the slides...';
+  else if (s.state === 'failed') msg = 'No next-slide picture for this page';
+  else if (s.state === 'ready') { if (s.index < 0) msg = 'Finding where you are...'; else if (!s.has) msg = 'This is the last slide'; else num = `${s.index + 2} of ${s.total}`; }
+  document.querySelectorAll('.nextslide').forEach((box) => {
+    box.hidden = s.state === 'idle';
+    const img = box.querySelector('img'), m = box.querySelector('.nsmsg');
+    const showImg = s.state === 'ready' && s.index >= 0 && s.has;
+    if (showImg && img.src !== s.url) img.src = s.url;
+    img.style.display = showImg ? '' : 'none';
+    m.style.display = msg ? '' : 'none'; m.textContent = msg;
+    box.querySelector('.nsnum').textContent = num;
+  });
+}
+document.querySelectorAll('.nextslide .nsre').forEach((b) => { b.onclick = () => window.api.webRescan(); });
+window.api.on('web:deck', (d) => {
+  nextSlide.state = d.state; nextSlide.done = d.done || 0; nextSlide.total = d.total || 0;
+  if (d.state !== 'ready') { nextSlide.index = -1; setNextPicture(null); }
+  renderNextSlide();
+});
+window.api.on('web:slide', (m) => {
+  if (!m) { nextSlide.index = -1; setNextPicture(null); }
+  else { nextSlide.index = m.index; nextSlide.total = m.total; setNextPicture(m.next); }
+  renderNextSlide();
+});
 let webAutoTimer = null;
 function setWebAuto(sec) {
   if (webAutoTimer) { clearInterval(webAutoTimer); webAutoTimer = null; }
@@ -1843,7 +2248,7 @@ $('webShow').onclick = () => {
     endTech(false);
     try { curPlayer().el.pause(); } catch (e) { /* no video playing */ }
     const b = liveBase();
-    if (!(b && b.type === 'web')) setLiveBase('web', {}, true, true);
+    if (!(b && b.type === 'web')) setLiveBase('web', { place: web.place }, true, true);
   }
   if (toTv) { sc.armed = 'web'; sendScreen(sc); }
   updateWebUI();
@@ -1852,19 +2257,22 @@ $('webShow').onclick = () => {
 const WEB_KEYS = { ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', ' ': 'Space', Escape: 'Escape', Enter: 'Enter', Backspace: 'Backspace', Delete: 'Delete', Tab: 'Tab', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
 function attachWebInput(cv, active) {
   const mods = (e) => { const m = []; if (e.shiftKey) m.push('shift'); if (e.ctrlKey) m.push('control'); if (e.altKey) m.push('alt'); if (e.metaKey) m.push('meta'); return m; };
+  const cornerFrac = () => { if (cv !== liveCanvas) return null; const b = liveBaseItem(); if (!b || b.type !== 'web') return null; const t = webStateNow(b); return t.fw >= 0.999 && t.fh >= 0.999 ? null : { x: t.fx, y: t.fy, w: t.fw, h: t.fh }; };
+  const boxOf = () => { const r = cv.getBoundingClientRect(), c = cornerFrac(); return c ? { left: r.left + c.x * r.width, top: r.top + c.y * r.height, width: c.w * r.width, height: c.h * r.height } : r; };
+  const over = (e) => { if (!cornerFrac()) return true; const r = boxOf(); return e.clientX >= r.left && e.clientX <= r.left + r.width && e.clientY >= r.top && e.clientY <= r.top + r.height; };
   const pt = (e) => { // where the pointer is on the page, allowing for the picture being fitted inside the box
-    const r = cv.getBoundingClientRect(), bw = web.bmp ? web.bmp.width : 16, bh = web.bmp ? web.bmp.height : 9;
+    const r = boxOf(), bw = web.bmp ? web.bmp.width : 16, bh = web.bmp ? web.bmp.height : 9;
     const k = Math.min(r.width / bw, r.height / bh), dw = bw * k, dh = bh * k;
     const ox = r.left + (r.width - dw) / 2, oy = r.top + (r.height - dh) / 2, pw = web.cw || 1920, ph = web.ch || 1080;
     return { x: Math.round(Math.max(0, Math.min(pw - 1, (e.clientX - ox) / dw * pw))), y: Math.round(Math.max(0, Math.min(ph - 1, (e.clientY - oy) / dh * ph))) };
   };
   const btn = (e) => ['left', 'middle', 'right'][e.button] || 'left';
   let lastMove = 0;
-  cv.addEventListener('mousedown', (e) => { if (!active()) return; if ((e.detail || 1) > 1) { e.preventDefault(); return; } /* a double-click never reaches the page: it only opens or closes the big view */ cv.focus(); const p = pt(e); web.ptr = { x: p.x, y: p.y, cv }; window.api.webInput(Object.assign({ type: 'mouseDown', button: btn(e), clickCount: e.detail || 1, modifiers: mods(e) }, p)); e.preventDefault(); });
-  cv.addEventListener('mouseup', (e) => { if (!active()) return; if ((e.detail || 1) > 1) { e.preventDefault(); return; } window.api.webInput(Object.assign({ type: 'mouseUp', button: btn(e), clickCount: e.detail || 1, modifiers: mods(e) }, pt(e))); e.preventDefault(); });
-  cv.addEventListener('mousemove', (e) => { if (!active()) { cv.style.cursor = ''; return; } const p = pt(e); web.ptr = { x: p.x, y: p.y, cv }; cv.style.cursor = 'crosshair'; const now = performance.now(); if (now - lastMove < 30) return; lastMove = now; window.api.webInput(Object.assign({ type: 'mouseMove', modifiers: mods(e) }, p)); });
+  cv.addEventListener('mousedown', (e) => { if (!active() || !over(e)) return; if ((e.detail || 1) > 1) { e.preventDefault(); return; } /* a double-click never reaches the page: it only opens or closes the big view */ cv.focus(); const p = pt(e); web.ptr = { x: p.x, y: p.y, cv }; window.api.webInput(Object.assign({ type: 'mouseDown', button: btn(e), clickCount: e.detail || 1, modifiers: mods(e) }, p)); e.preventDefault(); });
+  cv.addEventListener('mouseup', (e) => { if (!active() || !over(e)) return; if ((e.detail || 1) > 1) { e.preventDefault(); return; } window.api.webInput(Object.assign({ type: 'mouseUp', button: btn(e), clickCount: e.detail || 1, modifiers: mods(e) }, pt(e))); e.preventDefault(); });
+  cv.addEventListener('mousemove', (e) => { if (!active() || !over(e)) { cv.style.cursor = ''; return; } const p = pt(e); web.ptr = { x: p.x, y: p.y, cv }; cv.style.cursor = 'crosshair'; const now = performance.now(); if (now - lastMove < 30) return; lastMove = now; window.api.webInput(Object.assign({ type: 'mouseMove', modifiers: mods(e) }, p)); });
   cv.addEventListener('mouseleave', () => { if (web.ptr && web.ptr.cv === cv) web.ptr = null; });
-  cv.addEventListener('wheel', (e) => { if (!active()) return; window.api.webInput(Object.assign({ type: 'mouseWheel', deltaX: -e.deltaX, deltaY: -e.deltaY, modifiers: mods(e) }, pt(e))); e.preventDefault(); }, { passive: false });
+  cv.addEventListener('wheel', (e) => { if (!active() || !over(e)) return; window.api.webInput(Object.assign({ type: 'mouseWheel', deltaX: -e.deltaX, deltaY: -e.deltaY, modifiers: mods(e) }, pt(e))); e.preventDefault(); }, { passive: false });
   cv.addEventListener('contextmenu', (e) => { if (active()) e.preventDefault(); });
   const key = (e, type) => {
     if (!active() || e.ctrlKey || e.metaKey) return; // Ctrl shortcuts stay with the app
@@ -2213,6 +2621,23 @@ function pickMime() {
 }
 let ytState = { hasClient: false, signedIn: false, channel: '' };
 let currentDest = 'none', currentBroadcast = null;
+let viewerCount = null, diskWarned = 0; // people watching on YouTube; how serious the last low-disk warning was
+async function pollViewers() {
+  if (!streaming || !currentBroadcast || currentDest !== 'youtube') { if (viewerCount !== null) { viewerCount = null; updateLiveStats(); } return; }
+  try { const r = await window.api.ytViewers(currentBroadcast.broadcastId); viewerCount = r && r.ok && r.viewers !== null && r.viewers !== undefined ? r.viewers : null; } catch (e) { viewerCount = null; }
+  updateLiveStats();
+}
+setInterval(pollViewers, 30000);
+// Low disk space, only while something is being saved: a banner once at each level, nothing else.
+async function checkDisk() {
+  if (!streaming || !(currentDest === 'record' || currentDest === 'file' || outMode() === 'both')) { diskWarned = 0; return; }
+  let free = null; try { free = await window.api.diskFree(); } catch (e) { return; } // free bytes where recordings go, or null
+  if (free === null || free === undefined) return;
+  const gb = free / 1e9;
+  if (gb < 5 && diskWarned < 2) { diskWarned = 2; banner(`Disk space is very low: about ${gb.toFixed(1)} GB left where recordings are saved. Free up space soon or the recording may stop.`); }
+  else if (gb < 15 && diskWarned < 1) { diskWarned = 1; banner(`Low disk space: about ${gb.toFixed(1)} GB left where recordings are saved. A long service may not fit.`); }
+}
+setInterval(checkDisk, 60000);
 // What pressing Start does: stream and keep a backup copy, stream only, or just record to this PC.
 const outMode = () => $('outMode').value;
 const recordOnly = () => outMode() === 'record';
@@ -2310,7 +2735,7 @@ function startRecorder(o, resume) {
   };
   recorder.start(200);
   streaming = true; userStopped = false;
-  if (!resume) { streamStart = Date.now(); samples = []; longFramesTotal = 0; }
+  if (!resume) { streamStart = Date.now(); samples = []; longFramesTotal = 0; diskWarned = 0; viewerCount = null; ehvSeen.clear(); ehvWarned = 0; setTimeout(checkDisk, 2500); setTimeout(pollViewers, 20000); }
   liveCanvas.classList.add('onair');
   const b = $('btnStream'); b.textContent = stopText(); b.classList.add('stop'); updateLiveStats();
   if (!resume) $('summary').textContent = recordOnly() ? 'Recording...' : 'Stream running...';
@@ -2482,7 +2907,19 @@ $('btnYtClient').onclick = async () => {
 // ---------- Settings ----------
 $('btnCamSave').onclick = saveCam;
 $('btnLogs').onclick = () => window.api.openLogs();
-window.api.remoteAddress().then((a) => { const el = $('remoteInfo'); if (el) el.textContent = a ? 'Remote page for a phone or tablet on the same network: ' + a : ''; });
+let remoteQrText = '';
+function refreshRemoteInfo() { // the address, and a QR code that opens the page already signed in (the PIN is in the part after the #, which never leaves the phone)
+  window.api.remoteAddress().then((a) => {
+    const el = $('remoteInfo'); if (el) el.textContent = a ? 'Remote page for a phone or tablet on the same network: ' + a : '';
+    const cv = $('remoteQr'); if (!cv) return;
+    let pin = ''; try { pin = localStorage.getItem('remotePin') || ''; } catch (e) { /* ignore */ }
+    const text = a && /^\d{4}$/.test(pin) ? a + '/#p=' + pin : '';
+    if (text === remoteQrText) return;
+    remoteQrText = text; const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, cv.width, cv.height); cv.hidden = !text;
+    if (text) drawQr(ctx, text, 0, 0, cv.width);
+  }).catch(() => {});
+}
+refreshRemoteInfo(); setInterval(refreshRemoteInfo, 4000);
 
 // ---------- start up ----------
 // Each step tells the launcher how far along it is, so its loading window can show a real progress bar.
@@ -2493,6 +2930,17 @@ function loadCamUI() { // puts the saved Camera & sound settings on the page
   camDraft.crop = cropNorm(camDraft.crop); screenCap.crop = camDraft.crop; screenCap.fit = camDraft.capFit;
   applyMonitor(); updateCapUI(); updateSaveBar();
 }
+// The screen opens as soon as it is built; the camera, sound, screens and YouTube finish loading behind it.
+let bootBusy = true;
+const T0 = performance.now();
+const lap = (name) => { try { log(`Startup: ${name} at ${Math.round(performance.now() - T0)} ms`); } catch (e) { /* ignore */ } };
+function startDone() { // everything is loaded (or gave up): hand the buttons back
+  if (!bootBusy) return;
+  bootBusy = false;
+  const b = $('btnStream'); b.disabled = false; if (!streaming) b.textContent = startText();
+  $('camReconnect').textContent = 'Reconnecting camera...'; if (!camRefreshing && !camLost) showRecon(false);
+}
+setTimeout(startDone, 40000); // a safety net, so a slow device can never leave the button locked
 (async () => {
   boot(30, 'Loading your settings');
   commit();
@@ -2506,6 +2954,10 @@ function loadCamUI() { // puts the saved Camera & sound settings on the page
   setDock('Bible'); // the Bible page is the default page
   try { const sl = await window.api.getLayout(); if (['A', 'B', 'C'].includes(sl)) layout = sl; } catch (e) { /* use the browser copy */ }
   setLayout(layout, true);
+  lap('screen built');
+  $('btnStream').disabled = true; $('btnStream').textContent = 'Starting up...';
+  $('camReconnect').textContent = 'Starting camera and sound...'; showRecon(true);
+  boot(100, 'Ready'); window.api.bootLoaded(); // the window is usable now
   boot(45, 'Finding the camera and audio');
   // These do not depend on each other, so they run side by side instead of one after the other.
   const camJob = (async () => {
@@ -2513,12 +2965,15 @@ function loadCamUI() { // puts the saved Camera & sound settings on the page
     const camSaved = !!camDraft.cam && [...$('camSel').options].some((o) => o.value === camDraft.cam);
     if (camSaved) { boot(65, 'Starting the camera'); await startCamera(); }
     else if ($('camSel').options.length) { setStatus('camInfo', 'Choose your camera and press Start camera', 'warn'); }
+    lap('camera and sound done');
     return camSaved;
   })();
   const otherJobs = Promise.all([initMedia(), refreshScreens(), refreshYt()]);
   const camSaved = await camJob;
+  startDone(); // the camera is settled, so START STREAM is available
   boot(85, 'Checking screens and YouTube');
   await otherJobs;
+  lap('screens and YouTube done');
   { const nm = await window.api.appName(); if (nm) { document.title = nm; $('brandName').textContent = nm; } } // the name lives in package.json
   { let sd = null; try { sd = localStorage.getItem('recDir'); } catch (e) { /* ignore */ } if (sd) await window.api.setRecDir(sd); showRecDir(); }
   $('btnStream').textContent = startText();
@@ -2533,9 +2988,8 @@ function loadCamUI() { // puts the saved Camera & sound settings on the page
   updateDispUI();
   setInterval(updatePills, 1000);
   log('Ready.');
-  boot(100, 'Ready');
-  window.api.bootLoaded();
+  lap('ready');
   // Slower jobs wait until the window is up: the encoder check, the media thumbnails, and reconnecting the saved screen.
   applyCapEnabled(true);
   setTimeout(() => { $('btnFF').click(); releaseThumbs(); restoreCapture(); }, 600);
-})();
+})().catch((e) => { try { log('Startup problem: ' + e.message); } catch (e2) { /* ignore */ } startDone(); });
