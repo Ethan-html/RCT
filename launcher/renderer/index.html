@@ -43,6 +43,7 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:22px 0 10px}
 .btn:disabled{opacity:.5;cursor:default}
 .badge{font-size:12px;padding:2px 9px;border-radius:99px;border:1px solid var(--line2);color:var(--muted);margin-left:auto}
 .badge.run{color:var(--green);border-color:#245a41}
+.badge.ok{color:var(--green);border-color:#245a41}
 .badge.upd{color:var(--amber);border-color:#6a5220}
 .prog{height:6px;border-radius:9px;background:var(--raise2);overflow:hidden;display:none}
 .prog div{height:100%;width:0;background:var(--red)}
@@ -563,7 +564,7 @@ function renderStage() {
 function renderApps() {
   $('#apps').innerHTML = S.apps.map((a) => {
     const ins = a.installing;
-    const badge = a.running ? (a.starting ? '<span class="badge upd">Starting…</span>' : '<span class="badge run">Running</span>') : a.update ? `<span class="badge upd">Update ${esc(a.update)}</span>` : '';
+    const badge = a.running ? (a.starting ? '<span class="badge upd">Starting…</span>' : '<span class="badge run">Running</span>') : a.update ? `<span class="badge upd">Update ${esc(a.update)}</span>` : a.justUpdated ? `<span class="badge ok">Updated to ${esc(a.justUpdated)}</span>` : '';
     const ld = a.running && a.starting && a.loading ? a.loading : null;   // the app is opening: the same bar and words as the loading window
     const prog = `<div class="prog"${ins || ld ? ' style="display:block"' : ''}><div style="width:${ins ? ins.pct : ld ? ld.pct : 0}%"></div></div>`;
     // A newer version that needs a newer launcher gets no Update button, only a note, until the launcher is updated.

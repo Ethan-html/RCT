@@ -23,6 +23,8 @@ const updates = {};                     // id -> release that is newer than what
 const blocked = {};                     // id -> newer release that needs a newer launcher (no Update button until the launcher is updated)
 let launcherUpdate = null;              // newer launcher release, if any
 let updatingAll = false;
+const updated = {};                     // id -> version it was just updated to (shows a green "Updated" note on the card until the app is opened)
+let recheckQueued = false;              // a check was asked for while another one was running: run it again as soon as that one ends
 let startedWithFlag = false;            // started with --launcher
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The boot animation plays in the window on every start. Nothing (prompt, update box, hiding to the tray) happens until it has finished.
@@ -80,6 +82,7 @@ function publicState() {
         installed: !!v, version: v, previous: v ? store.readState(r.id).previous : null,
         running: rt.isRunning(r.id), starting: rt.isStarting(r.id), loading: rt.loadingOf(r.id), update: updates[r.id] ? updates[r.id].version : null,
         blocked: blocked[r.id] ? { version: blocked[r.id].version, needs: blocked[r.id].minLauncher } : null,
+        justUpdated: !updates[r.id] && updated[r.id] && updated[r.id] === v ? updated[r.id] : null,
         screen: rt.screenOf(r.id), installing: installing[r.id] || null,
       };
     }),
@@ -182,7 +185,7 @@ async function installMissing() {
 
 async function checkUpdates(manual, opts) {
   opts = opts || {};
-  if (checking) return;
+  if (checking) { if (opts.force) recheckQueued = true; return; }   // force: do it again once the running check ends, so it cannot leave old answers behind
   if (store.DEV) { if (manual) say('Dev mode: running your local apps folder, so update checks are off. Use START-LOCAL-RELEASES.bat to test updates.'); return; }
   if (!repoOk()) { if (manual) say('Set the GitHub repo in Settings first.'); return; }
   checking = true; push();
@@ -208,8 +211,14 @@ async function checkUpdates(manual, opts) {
   } catch (e) {
     if (e.code === 'BADREPO') { setStage('needRepo', { message: e.message }); showWindow(); }   // built-in repo failed: ask
     else if (manual) say('Could not check for updates: ' + (e.message || e));   // offline is fine: installed apps still open
-  } finally { checking = false; push(); }
+  } finally {
+    checking = false; push();
+    if (recheckQueued) { recheckQueued = false; checkUpdates(false, { balloon: false, force: true }); }
+  }
 }
+// After an update (or a rollback) went through, look again at GitHub by itself so the launcher's whole picture is current
+// (other updates, versions that were waiting for a newer launcher, the launcher's own update) without anyone pressing Check now.
+function refreshAfterUpdate() { checkUpdates(false, { balloon: false, force: true, timeoutMs: 8000 }).catch(() => {}); }
 
 async function updateApp(id, quiet) {
   const rel = updates[id];
@@ -219,10 +228,11 @@ async function updateApp(id, quiet) {
   let ok = false;
   try {
     const res = await inst.install(id, rel, (p) => { installing[id] = p; push(); });
-    updates[id] = null; ok = true;
+    updates[id] = null; blocked[id] = null; updated[id] = rel.version; ok = true;   // the card shows the new version and no Update button straight away
     if (!quiet) say(reg(id).name + ' is now version ' + rel.version + '. The old version is kept for rollback.' + (res.warning ? ' ' + res.warning : ''));
   } catch (e) { say('Update failed: ' + (e.message || e)); }
-  delete installing[id]; push();
+  delete installing[id]; push(true);
+  if (ok && !quiet) refreshAfterUpdate();
   return ok;
 }
 
@@ -270,12 +280,14 @@ async function runUpdates(opts) {
     for (const t of todo.filter((x) => !x.launcher)) if (!(await updateApp(t.id, true))) res.failed.push(t.name + ' did not update.');
     if (launcherUpdate && !res.failed.length) res.launcherStarted = await updateLauncher({ relaunch: o.relaunch, confirm: false });
     else if (launcherUpdate) res.failed.push('The launcher was not updated because an app update failed.');
-  } finally { updatingAll = false; push(); }
+  } finally { updatingAll = false; push(true); }
+  if (!res.launcherStarted && todo.length) refreshAfterUpdate();   // (when the launcher is restarting, the new launcher checks on its own start)
   return res;
 }
 
 // ---------- opening apps ----------
 async function openApp(id) {
+  delete updated[id];
   const ver = store.installedVersion(id);
   if (!ver) return say(reg(id).name + ' is not installed.');
   try {
@@ -426,7 +438,7 @@ handle('app:rollback', async (id) => {
   const r = await ask({ title: 'Go back to the earlier version?', glyph: reg(id).glyph, detail: reg(id).name + ' ' + store.installedVersion(id) + ' → ' + st.previous,
     buttons: [{ label: 'Go back to ' + st.previous, kind: 'pri' }, { label: 'Cancel' }], cancel: 1 });
   if (r !== 0) return;
-  inst.rollback(id); updates[id] = null; say(reg(id).name + ' is back on version ' + store.installedVersion(id) + '.'); push();
+  inst.rollback(id); updates[id] = null; delete updated[id]; say(reg(id).name + ' is back on version ' + store.installedVersion(id) + '.'); push(true); refreshAfterUpdate();   // going back makes the newer version an update again
 });
 handle('confirm:answer', (i) => answer(Number(i)));
 handle('settings:set', ({ key, value }) => {

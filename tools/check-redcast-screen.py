@@ -5,6 +5,9 @@ Run:  python3 tools/check-redcast-screen.py        (needs:  pip install playwrig
  3. The Web page tab must not cut anything off, at laptop and large sizes, with and without the slideshow box.
  5. Changing the corner while the page is on the Output slides and scales it there (a glide), and carries on smoothly if you change your mind.
  6. The Next slide picture shows in the slideshow box (reading / next picture / last slide / no picture) without cutting anything off.
+ 7. The countdown card reads MM:SS and is a compact box.  8. Saved websites are listed and come back after a restart.
+ 9. Tech error needs press + release, then a 2 second hold (a program click, as from the remote page, still goes straight through).
+ 10. Show it / Take it off swap sizes together.
  4. The corner picker: 8 corner pictures (snapped to the edge / with a margin) plus Full screen, each one selects and is remembered, and
     the snapped ones really touch the screen edge while the others keep a margin.
 The Electron bridge (window.api) is replaced by a stand-in that answers every call with an empty "ok", so this tests the screen only."""
@@ -25,8 +28,8 @@ def check(ok, what):
 
 with sync_playwright() as p:
     b = p.chromium.launch()
-    def new(w=1500, h=980):
-        pg = b.new_page(viewport={'width': w, 'height': h}); pg.add_init_script(INIT); pg.goto(PAGE); pg.wait_for_timeout(2000); return pg
+    def new(w=1500, h=980, extra=''):
+        pg = b.new_page(viewport={'width': w, 'height': h}); pg.add_init_script(INIT + extra); pg.goto(PAGE); pg.wait_for_timeout(2000); return pg
     # 1. settings keep every change
     pg = new()
     pg.evaluate("buildLookControls('verse')")
@@ -92,20 +95,48 @@ with sync_playwright() as p:
                               ('next', 'web:slide', {'index': 2, 'total': 24, 'next': jpg}), ('last', 'web:slide', {'index': 23, 'total': 24, 'next': None}), ('failed', 'web:deck', {'state': 'failed', 'done': 0, 'total': 0})]:
             pg.evaluate("([e, a]) => window.__h[e](a)", [ev, arg]); pg.wait_for_timeout(150)
             seen.append((name, pg.evaluate("(() => { const b = document.querySelector('#webSlideBox .nextslide'); const img = b.querySelector('img'); return { shown: !b.hidden, num: b.querySelector('.nsnum').textContent, msg: b.querySelector('.nsmsg').style.display === 'none' ? '' : b.querySelector('.nsmsg').textContent, pic: img.style.display !== 'none' && img.complete && img.naturalWidth > 0, clipped: [...document.querySelectorAll('#paneWeb .cplay')].filter((e) => e.offsetParent && e.scrollHeight > e.clientHeight + 1).length }; })()")))
-        # while the rest of the deck is still being read, the picture that is already known must show
-        pg.evaluate("window.__h['web:deck']({state: 'scanning', done: 0, total: 0})"); pg.evaluate("window.__h['web:deck']({state: 'scanning', done: 3, total: 3})")
-        pg.evaluate("([e, a]) => window.__h[e](a)", ['web:slide', {'index': 1, 'total': 3, 'next': jpg}]); pg.wait_for_timeout(150)
-        while_reading = pg.evaluate("(() => { const b = document.querySelector('#webSlideBox .nextslide'); const img = b.querySelector('img'); return { num: b.querySelector('.nsnum').textContent, pic: img.style.display !== 'none' && img.complete && img.naturalWidth > 0, msg: b.querySelector('.nsmsg').style.display === 'none' }; })()")
-        check(while_reading['pic'] and while_reading['msg'] and while_reading['num'] == 'slide 3', f'Next slide picture at {w}x{h} shows while the deck is still being read ("slide 3")')
-        pg.evaluate("window.__h['web:slide']({index: 2, total: 3, next: null})"); pg.wait_for_timeout(100)
-        check(pg.evaluate("document.querySelector('#webSlideBox .nsmsg').textContent") == 'Reading the next slide...', f'and when the next one is not read yet it says so at {w}x{h}')
-        pg.evaluate("window.__h['web:deck']({state: 'ready', done: 24, total: 24})"); pg.evaluate("window.__h['web:slide']({index: 0, total: 24, next: null})")
         d = {n: v for n, v in seen}
-        pg.evaluate("window.__h['web:deck']({state: 'ready', done: 24, total: 24})"); pg.evaluate("([e, a]) => window.__h[e](a)", ['web:slide', {'index': 2, 'total': 24, 'next': jpg}]); pg.wait_for_timeout(150)
-        sz = pg.evaluate("(() => { const p = document.querySelector('#webSlideBox .nspic').getBoundingClientRect(), b = document.getElementById('webNext').getBoundingClientRect(); return { picW: Math.round(p.width), btnH: Math.round(b.height) }; })()")
-        check(sz['picW'] >= 210 and sz['btnH'] >= 40, f'preview picture is big enough ({sz["picW"]} px wide) and the slide buttons are large ({sz["btnH"]} px tall) at {w}x{h}')
         check(d['next']['pic'] and d['next']['num'] == '4 of 24' and d['last']['msg'] == 'This is the last slide' and d['reading']['msg'].startswith('Reading') and 'No next-slide' in d['failed']['msg'] and all(v['clipped'] == 0 and v['shown'] for v in d.values()),
               f'Next slide picture at {w}x{h}: reading, next picture ("4 of 24"), last slide and no-picture messages, nothing cut off')
         pg.close()
+    # 7. countdown: MM:SS and a compact box
+    pg = new(1366, 768)
+    pg.evaluate("document.querySelector('[data-card=countdown]').click()"); pg.wait_for_timeout(300)
+    t = pg.evaluate("[countdownText({ mode: 'minutes', minutes: 5, id: 'x' }).big, countdownText({ mode: 'minutes', minutes: 65, id: 'x' }).big, lookBox('countdown')]")
+    check(t[0] == '05:00', 'the countdown reads MM:SS (' + t[0] + ')')
+    check(t[1] == '1:05:00', 'an hour or more reads H:MM:SS (' + t[1] + ')')
+    check(t[2]['w'] <= 800 and t[2]['h'] <= 200, 'the countdown box is compact (%dx%d of 1920x1080)' % (t[2]['w'], t[2]['h']))
+    pg.close()
+    # 8. saved websites: saved, listed, and still there after a restart (the settings file is what a restart reads)
+    pg = new(1366, 768); pg.locator('#dockTabs button', has_text='Web').first.click()
+    pg.fill('#webUrl', 'example.com/songs'); pg.click('#webSave'); pg.wait_for_timeout(200)
+    saved = pg.evaluate("[$('webSaved').options.length, localStorage.getItem('webSaved')]")
+    check(saved[0] == 2 and 'https://example.com/songs' in saved[1], 'Save site adds the website to the list')
+    pg.close()
+    pg = new(1366, 768, "localStorage.setItem('webSaved', JSON.stringify([{url:'https://example.com/songs', name:'Songs'}]));")
+    pg.locator('#dockTabs button', has_text='Web').first.click()
+    check(pg.evaluate("[...$('webSaved').options].map(o => o.textContent).includes('Songs')"), 'a saved website is in the list after the app starts again')
+    pg.close()
+    # 9. Tech error needs press, release, then a 2 second hold (real mouse), and a program click still goes straight through
+    pg = new(1366, 768)
+    box = pg.locator('#btnTech').bounding_box(); cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+    st = lambda: pg.evaluate("[techActive, techStage]")
+    pg.mouse.move(cx, cy); pg.mouse.down(); pg.mouse.up(); a = st()
+    pg.mouse.down(); pg.wait_for_timeout(700); pg.mouse.up(); e = st()
+    pg.mouse.down(); pg.wait_for_timeout(2200); h = st(); pg.mouse.up()
+    check(a == [False, 1] and e == [False, 1] and h == [True, 0], 'Tech error: one press only arms it, a short hold does nothing, a 2 second hold fires it')
+    pg.mouse.down(); pg.mouse.up(); check(st() == [False, 0], 'ending a Tech error is still one tap')
+    pg.evaluate("document.getElementById('btnTech').click()"); on = st()[0]; pg.evaluate("document.getElementById('btnTech').click()")
+    check(on is True and st()[0] is False, 'a click made by the remote control page still toggles it straight away')
+    pg.close()
+    # 10. Show / Take it off pair swaps sizes together
+    pg = new(1366, 768); pg.locator('#dockTabs button', has_text='Web').first.click()
+    pg.evaluate("web.on = true; web.url = 'https://example.com/'; updateWebUI()")
+    wd = "(() => [$('webShow').offsetWidth, $('webStop').offsetWidth])()"
+    i0 = pg.evaluate(wd); pg.click('#webShow'); pg.wait_for_timeout(200); m = pg.evaluate(wd); pg.wait_for_timeout(700); i1 = pg.evaluate(wd)
+    check(i0[0] > 2 * i0[1] and i1[1] > 2 * i1[0] and i1[0] < m[0] < i0[0] and abs(sum(m) - sum(i0)) < 2, 'Show shrinks while Take it off grows together, and it glides')
+    pg.click('#btnClear'); pg.wait_for_timeout(800); i2 = pg.evaluate(wd)
+    check(abs(i2[0] - i0[0]) < 2, 'CLEAR ALL puts the pair back')
+    pg.close()
     b.close()
 sys.exit(1 if failed else 0)

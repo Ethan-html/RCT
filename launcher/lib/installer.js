@@ -76,7 +76,7 @@ async function install(id, rel, report) {
   }
 
   store.writeState(id, { current: rel.version, previous: st.current && st.current !== rel.version ? st.current : st.previous });
-  prune(id);
+  try { prune(id); } catch (e) { /* an old folder that is still in use is cleaned up next time; the update itself is done */ }
   report({ pct: 100, text: 'Installed' });
   return { warning };
 }

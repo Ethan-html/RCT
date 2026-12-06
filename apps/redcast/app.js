@@ -250,13 +250,15 @@ $('btnCam').onclick = () => startCamera();
 // Everything heard on the stream goes through one mixer: the microphone / mixer input (with its gain) plus any video playing to the Stream.
 // A video's sound for an external screen has its own output. Only the video's sound (never the microphone) can also go to this PC's speakers.
 let techActive = false, streamAudio = null;
+let techStage = 'idle', techGuardReset = () => {}; // Tech error guard: idle -> armed (pressed once) -> holding (held, filling) -> on
 let audioDb = -100, silentSince = null, silentWarned = false;
 const effectiveMuted = () => techActive; // the only thing that cuts the audio is the Tech error screen
 function applyMute() {
   const m = effectiveMuted();
   if (mx) mx.master.gain.value = m ? 0 : 1;
+  if (techActive && techStage !== 'idle') techGuardReset(); // switched on another way (the remote page): drop any half-finished press
   $('btnTech').classList.toggle('active', techActive);
-  $('btnTech').textContent = techActive ? 'END TECH ERROR' : 'TECH ERROR';
+  $('btnTech').textContent = techActive ? 'END TECH ERROR' : techStage === 'armed' ? 'HOLD 2 SEC' : techStage === 'holding' ? 'KEEP HOLDING' : 'TECH ERROR';
 }
 let mx = null, camSrcNode = null;
 function mkTap(ctx, node) { // two level readers (left, right) on a point in the mixer
@@ -328,25 +330,35 @@ function buildAudioPane() {
   el.id = 'paneAudio'; el.className = 'audiopane'; el.hidden = true;
   el.innerHTML = `
     <div class="ahead"><b>Audio</b><span class="small">Microphone and camera sound</span><button type="button" id="aClose">Close</button></div>
-    <div class="acols">
-      <div class="acol">
-        <div class="alabel"><span>Input volume</span><b id="aGainVal">0 dB</b></div>
-        <div class="arow"><button type="button" id="aGainDn">&minus;1</button><input type="range" id="aGain" class="bigslider" min="-20" max="30" step="0.5" value="0"><button type="button" id="aGainUp">+1</button></div>
-        <div class="arow2"><button type="button" id="aGainReset">Back to 0 dB</button><button type="button" id="aSmart" class="primary">Smart set (talk for 8 seconds)</button></div>
-        <div class="alabel" style="margin-top:14px"><span>Audio delay</span><b id="aDelayVal">0 ms</b></div>
-        <div class="arow"><button type="button" id="aDelayDn">&minus;10</button><input type="range" id="aDelay" class="bigslider" min="0" max="1000" step="10" value="0"><button type="button" id="aDelayUp">+10</button></div>
-        <div class="small">Holds the sound back so it lines up with a picture that arrives late. If you hear the voice before the lips move, add delay. It applies to the stream and the recording.</div>
-      </div>
-      <div class="acol">
-        <div class="alabel"><span>Microphone level</span><b id="aDb">-</b><i id="aClip" class="clipdot" title="Lights up if the sound is clipping">CLIP</i></div>
-        <div class="lvl big"><div class="lvlbar" id="aBar"><i id="aBarPk"></i></div>
-          <div class="lvlscale"><span style="left:0%">-60</span><span style="left:33.3%">-40</span><span style="left:66.7%">-20</span><span style="left:85%">-9</span><span style="right:0">0 dB</span></div></div>
-        <div class="zones"><span class="zq">Quiet</span><span class="zg">Good for speaking</span><span class="zl">Loud</span></div>
-        <div class="alabel" style="margin-top:12px"><span>What the stream hears</span></div>
-        <div class="obars"><div class="mbar" id="aL"><i id="aLPk"></i></div><div class="mbar" id="aR"><i id="aRPk"></i></div></div>
-        <label class="chk" style="margin-top:10px"><input type="checkbox" id="aSpk"> Also play video sound on this PC's speakers</label>
-        <div class="arow" style="grid-template-columns:1fr"><input type="range" id="aSpkVol" class="bigslider" min="0" max="100" step="5" value="100"></div>
-      </div>
+    <section class="atop">
+      <div class="alabel"><span>Microphone level</span><b id="aDb">-</b><i id="aClip" class="clipdot" title="Lights up if the sound is clipping">CLIP</i><button type="button" id="aClose2" class="aclose2" title="Close the audio panel (Esc)">Close</button></div>
+      <div class="lvl big"><div class="lvlbar" id="aBar"><i id="aBarPk"></i></div>
+        <div class="lvlscale"><span style="left:0%">-60</span><span style="left:33.3%">-40</span><span style="left:66.7%">-20</span><span style="left:85%">-9</span><span style="right:0">0 dB</span></div></div>
+      <div class="zones"><span class="zq">Quiet</span><span class="zg" title="Good for speaking">Good for speaking</span><span class="zl">Loud</span></div>
+    </section>
+    <div class="abottom">
+      <section class="asec ain">
+        <h4>Input settings</h4>
+        <div class="ainner">
+          <div>
+            <div class="alabel"><span>Input volume</span><b id="aGainVal">0 dB</b></div>
+            <div class="arow"><button type="button" id="aGainDn">&minus;1</button><input type="range" id="aGain" class="bigslider" min="-20" max="30" step="0.5" value="0"><button type="button" id="aGainUp">+1</button></div>
+            <div class="arow2"><button type="button" id="aGainReset">Back to 0 dB</button><button type="button" id="aSmart" class="primary">Smart set (talk for 8 seconds)</button></div>
+          </div>
+          <div>
+            <div class="alabel" title="Holds the sound back so it lines up with a picture that arrives late. If you hear the voice before the lips move, add delay. It applies to the stream and the recording."><span>Audio delay</span><b id="aDelayVal">0 ms</b></div>
+            <div class="arow"><button type="button" id="aDelayDn">&minus;10</button><input type="range" id="aDelay" class="bigslider" min="0" max="1000" step="10" value="0"><button type="button" id="aDelayUp">+10</button></div>
+            <div class="alabel" style="margin-top:10px"><span>What the stream hears</span></div>
+            <div class="obars"><div class="mbar" id="aL"><i id="aLPk"></i></div><div class="mbar" id="aR"><i id="aRPk"></i></div></div>
+          </div>
+        </div>
+      </section>
+      <section class="asec aplay">
+        <h4>Also play video</h4>
+        <label class="switch"><input type="checkbox" id="aSpk"><span class="track" aria-hidden="true"></span><span class="swtext"><b>Play video sound on this PC's speakers</b><small>For the people in the room. It never goes to the stream.</small></span></label>
+        <div class="alabel" style="margin-top:12px"><span>Speaker volume</span><b id="aSpkVal">100%</b></div>
+        <input type="range" id="aSpkVol" class="bigslider" min="0" max="100" step="5" value="100">
+      </section>
     </div>`;
   $('dockPanel').appendChild(el);
   audioPane = el;
@@ -358,16 +370,17 @@ function buildAudioPane() {
   const delay = (ms) => { camDraft.delay = Math.max(0, Math.min(1000, Math.round(ms / 10) * 10)); applyDelay(); commitCamKey('delay'); syncAudioPanel(); };
   $('aDelay').oninput = () => delay(Number($('aDelay').value));
   $('aDelayDn').onclick = () => delay((camDraft.delay || 0) - 10); $('aDelayUp').onclick = () => delay((camDraft.delay || 0) + 10);
-  $('aSpk').onchange = () => { camDraft.vidSpeakers = $('aSpk').checked; applyMonitor(); commitCamKey('vidSpeakers'); };
-  $('aSpkVol').oninput = () => { camDraft.spkVol = Number($('aSpkVol').value); applyMonitor(); commitCamKey('spkVol'); };
-  $('aClose').onclick = closeAudioPanel;
+  $('aSpk').onchange = () => { camDraft.vidSpeakers = $('aSpk').checked; audioPane.classList.toggle('spkoff', !camDraft.vidSpeakers); applyMonitor(); commitCamKey('vidSpeakers'); };
+  $('aSpkVol').oninput = () => { camDraft.spkVol = Number($('aSpkVol').value); $('aSpkVal').textContent = camDraft.spkVol + '%'; applyMonitor(); commitCamKey('spkVol'); };
+  $('aClose').onclick = closeAudioPanel; $('aClose2').onclick = closeAudioPanel;
 }
 function syncAudioPanel() {
   if (!audioPane) return;
   const g = camDraft.gain, d = camDraft.delay || 0;
   $('aGain').value = g; $('aGainVal').textContent = (g > 0 ? '+' : '') + g + ' dB';
   $('aDelay').value = d; $('aDelayVal').textContent = d + ' ms';
-  $('aSpk').checked = !!camDraft.vidSpeakers; $('aSpkVol').value = camDraft.spkVol;
+  $('aSpk').checked = !!camDraft.vidSpeakers; $('aSpkVol').value = camDraft.spkVol; $('aSpkVal').textContent = camDraft.spkVol + '%';
+  audioPane.classList.toggle('spkoff', !camDraft.vidSpeakers);
 }
 function paintAudioPanel() {
   paintBar($('aBar'), $('aBarPk'), lv.inL, lv.inPk);
@@ -807,28 +820,40 @@ async function downloadBible(id) { // one translation, from GitHub. It starts sh
   bibleInfo(`${id} downloaded. It is now showing in the Bible finder.`);
   return true;
 }
+let bibleFilter = '';
 function renderBibleSettings() {
   const box = $('bibleList'); if (!box) return;
-  const vis = new Set(visibleBibleIds());
+  const vis = new Set(visibleBibleIds()), q = bibleFilter.trim().toLowerCase();
   box.innerHTML = '';
-  bibleCatalog.forEach((t) => {
-    const usable = t.offline || t.online, busy = bibleBusy.has(t.id);
-    const lab = document.createElement('label'); lab.className = (vis.has(t.id) ? 'on' : '') + (usable ? '' : ' gone');
-    lab.title = t.name + (t.pd ? ' (public domain)' : ' (copyrighted)');
-    const tags = (t.offline ? '<span class="tag off">ON THIS PC</span>' : t.online ? '<span class="tag">ONLINE</span>' : '<span class="tag">NOT DOWNLOADED</span>') + (t.pd ? ' <span class="tag pd">PUBLIC DOMAIN</span>' : '');
-    lab.innerHTML = `<input type="checkbox" ${vis.has(t.id) ? 'checked' : ''} ${usable ? '' : 'disabled'}><b>${esc(t.id)}</b><span class="nm">${esc(t.name)}</span><span>${tags}${!t.offline && t.inRepo ? ` <button type="button" class="dl" ${busy ? 'disabled' : ''}>${busy ? 'Downloading...' : 'Download'}</button>` : ''}</span>`;
-    const cb = lab.querySelector('input'); cb.onchange = (e) => {
-      const now = new Set(visibleBibleIds());
-      if (e.target.checked) now.add(t.id); else now.delete(t.id);
-      if (!now.size) { e.target.checked = true; return; } // at least one must stay
-      setBibleVisible(bibleUsable().map((x) => x.id).filter((id) => now.has(id)));
-    };
-    const dl = lab.querySelector('.dl'); if (dl) { dl.dataset.id = t.id; dl.onclick = (e) => { e.preventDefault(); e.stopPropagation(); downloadBible(t.id); }; }
-    box.appendChild(lab);
-  });
+  const section = (title, list) => {
+    if (!list.length) return;
+    const h = document.createElement('div'); h.className = 'bsec'; h.innerHTML = `<span>${esc(title)}</span><i>${list.length}</i>`; box.appendChild(h);
+    const grid = document.createElement('div'); grid.className = 'bgrid'; box.appendChild(grid);
+    list.forEach((t) => grid.appendChild(bibleTile(t, vis)));
+  };
+  const shown = bibleCatalog.filter((t) => !q || t.id.toLowerCase().includes(q) || String(t.name || '').toLowerCase().includes(q));
+  section('Ready to use', shown.filter((t) => t.offline || t.online));
+  section('Available to download', shown.filter((t) => !(t.offline || t.online)));
+  if (q && !shown.length) { const n = document.createElement('div'); n.className = 'small bnone'; n.textContent = 'No translation matches "' + bibleFilter.trim() + '".'; box.appendChild(n); }
   const all = $('btnBibleDlAll'); if (all) { const n = bibleCatalog.filter((t) => !t.offline && t.inRepo).length; all.disabled = !n || bibleBusy.size > 0; all.textContent = n ? `Download all (${n} more, about ${n * 5} MB)` : 'Everything is downloaded'; }
   const info = $('bibleAddInfo'); if (info && !info.textContent) info.textContent = `${bibleCatalog.filter((t) => t.offline).length} translations are on this computer. ${vis.size} showing.`;
 }
+function bibleTile(t, vis) {
+  const usable = t.offline || t.online, busy = bibleBusy.has(t.id), on = vis.has(t.id);
+  const lab = document.createElement('label'); lab.className = 'btile' + (on ? ' on' : '') + (usable ? '' : ' gone');
+  lab.title = t.name + (t.pd ? ' (public domain)' : ' (copyrighted)');
+  const tags = (t.offline ? '<span class="tag off">ON THIS PC</span>' : t.online ? '<span class="tag">ONLINE</span>' : '<span class="tag">NOT DOWNLOADED</span>') + (t.pd ? ' <span class="tag pd">PUBLIC DOMAIN</span>' : '');
+  lab.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''} ${usable ? '' : 'disabled'}><span class="init">${esc(t.id)}</span><span class="info"><span class="nm">${esc(t.name)}</span><span class="tags">${tags}</span></span><span class="act">${!t.offline && t.inRepo ? `<button type="button" class="dl" ${busy ? 'disabled' : ''}>${busy ? 'Downloading...' : 'Download'}</button>` : ''}${usable ? '<span class="track" aria-hidden="true"></span>' : ''}</span>`;
+  const cb = lab.querySelector('input'); cb.onchange = (e) => {
+    const now = new Set(visibleBibleIds());
+    if (e.target.checked) now.add(t.id); else now.delete(t.id);
+    if (!now.size) { e.target.checked = true; return; } // at least one must stay
+    setBibleVisible(bibleUsable().map((x) => x.id).filter((id) => now.has(id)));
+  };
+  const dl = lab.querySelector('.dl'); if (dl) { dl.dataset.id = t.id; dl.onclick = (e) => { e.preventDefault(); e.stopPropagation(); downloadBible(t.id); }; }
+  return lab;
+}
+$('bibleFind').addEventListener('input', () => { bibleFilter = $('bibleFind').value; renderBibleSettings(); });
 window.api.on('bibles:progress', (p) => {
   if (p && p.pct !== undefined) { const b = document.querySelector(`#bibleList .dl[data-id="${p.id}"]`); if (b) b.textContent = p.pct >= 100 ? 'Saving...' : `${p.pct}%`; }
   else if (p && p.total) bibleInfo(`Adding ${p.done} of ${p.total} (${p.id})...`);
@@ -922,7 +947,7 @@ function setView(v) {
   ['Show', 'TV', 'Settings'].forEach((n) => { $('view' + n).hidden = v !== n; });
   document.querySelectorAll('#viewTabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   if (v === 'Show') fitAll();
-  if (v === 'TV') { refreshScreens(); updateMediaUI(); }
+  if (v === 'TV') { refreshScreens(); updateMediaUI(); try { fitTv(); } catch (e) { /* start-up */ } }
   if (v === 'Settings') showPage(settingsPage);
 }
 let settingsPage = 'cards';
@@ -948,7 +973,7 @@ document.querySelectorAll('#dockTabs button').forEach((b) => { b.onclick = () =>
 
 // ---------- fill the window: size the two pictures to the space they have ----------
 const RAIL_MIN = 220, STRIP = 44, TABS = 45, PANEL_MIN = 240;
-const SPLIT_H = 0;      // no drag bar any more: the boxes size themselves to the window
+const SPLIT_H = 0;      // no drag bar on the Show page: the boxes size themselves to the window
 let zoomed = null; // 'preview' | 'live' | null: one box filling the whole Show page
 let layout = readStore('layout', 'A'); // A standard, B livestream only, C stacked
 if (!['A', 'B', 'C'].includes(layout)) layout = 'A';
@@ -1038,6 +1063,51 @@ $('btnTech').onclick = () => {
   if (techActive) { endTech(true); log('TECH ERROR ended'); }
   else { techActive = true; techNow(); applyMute(); log('TECH ERROR (audio cut)'); }
 };
+// Tech error protection: it cuts the audio and covers the picture, so a stray click must never do it.
+// Step 1: press and release (the button arms and says HOLD 2 SEC). Step 2: press and hold for 2 seconds (a fill shows the progress).
+// Ending the tech error is still one tap. Only real mouse / touch / keyboard presses are guarded: the remote page presses this
+// button from code (a click that is not "trusted"), so it behaves exactly as before.
+{
+  const btn = $('btnTech'), HOLD_MS = 2000, ARM_MS = 5000;
+  let armTimer = null, raf = 0, t0 = 0, swallow = null, frac = 0, unRaf = 0;
+  const setFill = (k) => { frac = k; btn.style.setProperty('--hold', (k * 100).toFixed(1) + '%'); };
+  const stopUnfill = () => { cancelAnimationFrame(unRaf); unRaf = 0; };
+  const stage = (st) => {
+    techStage = st; btn.dataset.stage = st;
+    btn.title = st === 'armed' ? 'Now press and hold for 2 seconds to switch the Tech error screen on' : 'Shows the Please stand by screen and cuts the audio. Press once, then press and hold for 2 seconds.';
+    applyMute();
+  };
+  const disarm = () => { clearTimeout(armTimer); armTimer = null; cancelAnimationFrame(raf); raf = 0; stopUnfill(); setFill(0); if (techStage !== 'idle') stage('idle'); };
+  techGuardReset = disarm;
+  const arm = () => { clearTimeout(armTimer); stage('armed'); armTimer = setTimeout(disarm, ARM_MS); };
+  const unfill = () => { // let go too early: the fill drains away slowly (not a snap), and pressing again carries on from wherever it is
+    stopUnfill(); const from = frac, dur = Math.max(400, from * 1800), s0 = performance.now();
+    const step = () => { const k = Math.min(1, (performance.now() - s0) / dur); setFill(from * (1 - k)); unRaf = k < 1 ? requestAnimationFrame(step) : 0; };
+    unRaf = requestAnimationFrame(step);
+  };
+  const cancelHold = () => { if (techStage !== 'holding') return; cancelAnimationFrame(raf); raf = 0; arm(); unfill(); }; // stays armed, try again
+  const tick = () => {
+    const k = Math.min(1, (performance.now() - t0) / HOLD_MS);
+    setFill(k);
+    if (k < 1) { raf = requestAnimationFrame(tick); return; }
+    raf = 0; clearTimeout(armTimer); armTimer = null;
+    swallow = setTimeout(() => { swallow = null; }, 700); // the click that follows letting go must not end it again at once
+    stage('idle'); setFill(0); btn.click(); // the real action, through the original handler
+  };
+  const startHold = () => { if (techActive || techStage !== 'armed') return; clearTimeout(armTimer); armTimer = null; stopUnfill(); t0 = performance.now() - frac * HOLD_MS; stage('holding'); raf = requestAnimationFrame(tick); };
+  btn.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    if (swallow) { clearTimeout(swallow); swallow = null; e.stopImmediatePropagation(); e.preventDefault(); return; }
+    if (techActive) return; // ending it is one tap
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (techStage === 'idle') arm();
+  }, true);
+  btn.addEventListener('pointerdown', (e) => { if (e.button === 0) startHold(); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => btn.addEventListener(ev, cancelHold));
+  btn.addEventListener('blur', () => { cancelHold(); });
+  btn.addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') return; if (techActive) return; if (techStage !== 'idle') { e.preventDefault(); if (!e.repeat) startHold(); } });
+  btn.addEventListener('keyup', (e) => { if (e.key !== 'Enter' && e.key !== ' ') return; if (techStage === 'holding') { e.preventDefault(); cancelHold(); } else if (techStage === 'armed' && !swallow) e.preventDefault(); });
+}
 // Remote control page (local network only, PIN): the page asks for a small picture of the Output, and presses things for you.
 // Everything it does goes straight to the Output, the same as the matching button here.
 {
@@ -1055,6 +1125,7 @@ $('btnTech').onclick = () => {
       service: !$('qcService').hidden, give: !$('qcGive').hidden,
       translations: visibleBibleIds().map((id) => ({ id: id.toLowerCase(), label: id })),
       clips: clips.filter((c) => c.ready && !c.bad).map((c) => ({ id: c.id, name: c.name, kind: c.kind })),
+      video: playback.state(), // what is playing, for the remote page to show later
     }),
     clear: () => { $('btnClear').click(); return { ok: true }; },
     tech: () => { $('btnTech').click(); return { ok: true, tech: !!techActive }; },
@@ -1099,6 +1170,7 @@ $('btnTech').onclick = () => {
     },
     stopvideo: () => { stopPlayback(); return { ok: true }; },
   };
+  ['video.state', 'video.play', 'video.pause', 'video.resume', 'video.toggle', 'video.stop', 'video.restart', 'video.next', 'video.seek', 'video.loop'].forEach((op) => { OPS[op] = (a) => playback.call(op, a); }); // the playback service by name (the phone page does not use them yet); playback exists by the time one is called
   window.api.on('remote:call', async (m) => {
     let out;
     try { out = OPS[m.op] ? await OPS[m.op](m.args || {}) : say('Unknown button.'); }
@@ -1172,8 +1244,9 @@ function describe(it) {
   return 'Name: ' + (it.name || '');
 }
 function refreshMainUI() {
+  try { playback.notify(); } catch (e) { /* start-up */ } // a video taken off the Output by CLEAR ALL / SEND is no longer "on air"
   const differs = previewDiffers(), clears = sendWouldClear();
-  $('btnGo').classList.toggle('ready', differs || clears);
+  $('btnGo').classList.toggle('ready', differs); // lit only while Preview differs from the Output; after a SEND it is back to normal (when a blank Preview would clear the Output, the small text says so)
   $('btnGo').querySelector('small').textContent = clears ? 'Blank Preview clears the lower third and photo' : 'Preview to Output';
   previewCanvas.classList.toggle('pending', differs);
   $('btnUndo').disabled = !canUndo();
@@ -1199,6 +1272,7 @@ function refreshMainUI() {
   strip('engLive', live.items); strip('engPrev', preview.items);
   applyAudioMode();
   checkAutoHide();
+  try { updateWebUI(); } catch (e) { /* the web page code is not loaded yet at start-up */ } // the page may have been taken off by CLEAR ALL or SEND
 }
 onSceneChange = () => { refreshMainUI(); saveScene(); };
 
@@ -1335,6 +1409,8 @@ function loadLooks() {
   // Version 3: every kind now has its own different animation and no light sweep by default, so older saved animation choices are dropped once.
   let tidy = false;
   try { tidy = localStorage.getItem('looksVersion') !== '3'; } catch (e) { /* ignore */ }
+  let compactCd = true;
+  try { compactCd = localStorage.getItem('cdCompactV') === '1'; } catch (e) { /* ignore */ }
   let tidyName = false;
   try { tidyName = localStorage.getItem('nameAnimV') !== '1'; localStorage.setItem('nameAnimV', '1'); } catch (e) { /* ignore */ }
   Object.keys(LOOK_DEFAULTS).forEach((sl) => {
@@ -1345,8 +1421,21 @@ function loadLooks() {
       delete o.anim; delete o.animMs; delete o.shine;
       if (d) { o.anim = d.s.anim; if (d.s.animMs) o.animMs = d.s.animMs; }
     }
+    if (sl === 'countdown' && !compactCd && o.boxH === 280) o.boxH = COUNTDOWN_BOX_H; // an untouched (old default) countdown becomes the compact one; a height the operator chose is kept
     setLook(sl, o); // old saved looks are tidied by setLook
   });
+  // The countdown used to have its own cyan fill. Once, an untouched one takes the fill of the other lower thirds (the Bible verse look); a fill the operator chose is kept.
+  let fillDone = true;
+  try { fillDone = localStorage.getItem('cdFillV') === '1'; } catch (e) { /* ignore */ }
+  if (!fillDone) {
+    const neon = DESIGNS_FULL.find((d) => d.id === 'neon-cyan'), c = looks.countdown, v = looks.verse;
+    if (neon && c.preset === neon.s.preset && c.bg === neon.s.bg && c.accent === neon.s.accent) {
+      ['preset', 'bg', 'opacity', 'accent', 'radius', 'bgId', 'imageFit', 'shadow', 'nameColor', 'titleColor'].forEach((k) => { c[k] = v[k]; });
+      setLook('countdown', c);
+    }
+    try { localStorage.setItem('cdFillV', '1'); localStorage.setItem('look.countdown', JSON.stringify(looks.countdown)); } catch (e) { /* ignore */ }
+  }
+  if (!compactCd) { try { localStorage.setItem('cdCompactV', '1'); localStorage.setItem('look.countdown', JSON.stringify(looks.countdown)); } catch (e) { /* ignore */ } }
   if (tidy || tidyName) { try { localStorage.setItem('looksVersion', '3'); Object.keys(LOOK_DEFAULTS).forEach((sl) => localStorage.setItem('look.' + sl, JSON.stringify(looks[sl]))); } catch (e) { /* ignore */ } }
   buildLookControls('name');
 }
@@ -1707,9 +1796,32 @@ const curPlayer = () => players[curP];
 const clips = [];
 let clipSeq = 1, qSeq = 1, qi = -1, selClipId = null;
 const queue = [];
-const pb = { clip: null, target: saved.target || 'stream' };
+const pb = { clip: null, target: saved.target || 'stream', started: false }; // started: a video was started with Play and has not been stopped or finished
 const clipById = (id) => clips.find((c) => c.id === id) || null;
 const liveBase = () => live.items.find((i) => isBase(i.type)) || null;
+// ----- the playback service (playback.js): the one place that knows what video is playing and that controls it. The Stop / progress bar in the middle
+// column draws from it, and the remote bridge (OPS "video.*" below) uses the same thing. -----
+const playback = createPlaybackService({
+  read() {
+    try {
+      const p = curPlayer(), c = p.clip ? clipById(p.clip) : null;
+      if (!c || c.kind !== 'video') return { target: pb.target, loop: $('cLoop').checked, queueIndex: qi, queueLength: queue.length };
+      const b = liveBase(), el = p.el;
+      return {
+        clipId: c.id, name: c.name, started: pb.started, paused: el.paused, ended: el.ended, position: el.currentTime || 0, duration: el.duration || c.dur || 0,
+        loop: !!el.loop, target: pb.target, onStream: !!(b && b.type === 'media' && b.clipId === c.id),
+        screens: openScreens().filter((s) => s.sent === 'media' && !s.img).map(screenName), queueIndex: qi, queueLength: queue.length,
+      };
+    } catch (e) { return {}; } // start-up: not everything exists yet
+  },
+  play: (id, target) => playTarget(target || pb.target, id),
+  pause: () => { try { curPlayer().el.pause(); } catch (e) { /* ignore */ } },
+  resume: () => { const p = curPlayer(); p.el.play().catch((e) => banner('Could not play this file: ' + e.message)); },
+  stop: () => stopPlayback(),
+  seek: (sec) => { try { curPlayer().el.currentTime = sec; } catch (e) { /* ignore */ } },
+  setLoop: (on) => { $('cLoop').checked = !!on; applyLoop(); },
+  next: () => skipQueue(),
+});
 const isPlayingNow = () => { const p = curPlayer(); return !!pb.clip && p.clip === pb.clip && !p.el.paused && !p.el.ended; };
 
 // Draws a clip fitted inside a box: the live frame if it is the loaded video, otherwise its still picture.
@@ -1730,6 +1842,7 @@ function loadClip(id) {
   const cur = curPlayer();
   if (cur.clip === id) { pb.clip = id; applyLoop(); return cur; }
   try { cur.el.pause(); } catch (e) { /* ignore */ }
+  pb.started = false; // a different video is being loaded: nothing started yet
   if (players[1 - curP].clip === id) curP = 1 - curP; // it was already preloaded
   else setPlayerClip(cur, id);
   pb.clip = id; applyLoop();
@@ -1755,7 +1868,8 @@ async function playTarget(target, clipId, fromQueue) {
   if (!c || c.kind !== 'video') { showModal('Pick a video', '<p>Pick a video from the shelf first (Videos &amp; Photos tab).</p>', [{ label: 'OK', cls: 'primary' }]); return; }
   const toTv = target === 'tv' || target === 'both', toStream = target === 'stream' || target === 'both';
   const sc = activeScreen();
-  if (toTv && (!sc || !sc.open)) { screenNotOpen(sc); return; }
+  if (toTv && !sc) { screenNotOpen(sc); return; }
+  if (toTv && !sc.open) { selClipId = c.id; sc.armed = 'media'; if (!(await ensureScreenOpen(sc))) return; } // the screen opens by itself
   const m = ensureMixer();
   try { await m.ctx.resume(); } catch (e) { /* the browser wakes it on its own */ }
   pb.target = target; applyTargetSeg(); saveSettings();
@@ -1771,7 +1885,8 @@ async function playTarget(target, clipId, fromQueue) {
     if (!(sc.sent === 'media' && !sc.img)) sc.before = { src: sc.sent, img: sc.img }; // remember what was up (a photo, the Output...) so the end of the video can put it back
     sc.armed = 'media'; sendScreen(sc);
   }
-  { try { await p.el.play(); } catch (e) { banner('Could not play this file: ' + e.message); } }
+  pb.started = true;
+  { try { await p.el.play(); } catch (e) { banner('Could not play this file: ' + e.message); pb.started = false; } }
   preloadNext();
   applyAudioMode();
   renderQueue(); updateMediaUI(); updateDispUI();
@@ -1805,14 +1920,14 @@ function restoreScreen(s) {
 }
 function onClipEnded() {
   if ($('qAuto').checked && qi >= 0 && qi + 1 < queue.length) { qi++; playTarget(pb.target, queue[qi].clipId, true); return; }
-  qi = -1; renderQueue();
+  qi = -1; renderQueue(); pb.started = false;
   applyEnd({ stream: true, tv: true });
   updateMediaUI();
 }
 function stopPlayback() {
   const p = curPlayer();
   try { p.el.pause(); p.el.currentTime = 0; } catch (e) { /* ignore */ }
-  qi = -1; renderQueue();
+  qi = -1; renderQueue(); pb.started = false;
   applyEnd({ stream: true, tv: true });
   updateMediaUI();
 }
@@ -1820,7 +1935,7 @@ function stopOnClear() { // CLEAR ALL also stops a video that is on the Output
   const b = liveBase();
   if (!b || b.type !== 'media') return;
   try { curPlayer().el.pause(); } catch (e) { /* ignore */ }
-  qi = -1; renderQueue();
+  qi = -1; renderQueue(); pb.started = false;
   applyEnd({ stream: false, tv: true });
   updateMediaUI();
 }
@@ -1863,7 +1978,7 @@ function selectClip(id) {
   selClipId = id;
   const c = clipById(id);
   if (c && c.kind === 'image' && c.thumb) addPhoto(id, c.thumb.naturalWidth, c.thumb.naturalHeight); // photos are overlays in Preview
-  renderClips(); updateMediaUI();
+  renderClips(); updateMediaUI(); try { updateDispUI(); } catch (e) { /* screens are not set up yet */ }
 }
 function stepClip(d) {
   const ready = clips.filter((c) => c.ready && !c.bad);
@@ -1919,7 +2034,7 @@ function renderClips() {
 function pickClipForScreen(id) {
   selClipId = id;
   const s = activeScreen();
-  if (s) s.armed = 'media';
+  if (s) { s.armed = 'media'; s.picked = true; }
   renderClips(); updateMediaUI(); updateDispUI();
 }
 function markOnScreen() { // a small tag on the tile that is up on the selected screen right now
@@ -2028,10 +2143,10 @@ function togglePlay(target) {
   if (isPlayingNow() && pb.clip === selClipId) curPlayer().el.pause();
   else playTarget(target, selClipId);
 }
+$('cStop').onclick = () => { playback.stop(); log('STOP video'); };
 $('cPlay').onclick = () => togglePlay(pb.target);
 $('pAdd').onclick = () => { const c = clipById(selClipId); if (c && c.thumb) addPhoto(c.id, c.thumb.naturalWidth, c.thumb.naturalHeight); };
-$('pPhotoTv').onclick = () => { const s = activeScreen(); if (!s || !s.open) { screenNotOpen(s); return; } s.armed = 'media'; sendScreen(s); };
-$('cStop').onclick = stopPlayback;
+$('pPhotoTv').onclick = () => { const s = activeScreen(); if (!s) { screenNotOpen(s); return; } s.armed = 'media'; sendScreen(s); };
 function seekTo(v) { const p = curPlayer(); if (p.clip === selClipId && p.el.duration) p.el.currentTime = v / 1000 * p.el.duration; }
 $('cSeek').oninput = () => seekTo($('cSeek').value);
 $('dispSeek').oninput = () => seekTo($('dispSeek').value);
@@ -2052,6 +2167,28 @@ function updateMediaUI() {
   $('playVideo').hidden = !(c && c.kind === 'video');
   $('playPhoto').hidden = !(c && c.kind === 'image');
   $('playHead').textContent = c && c.kind === 'image' ? 'Photo' : 'Play';
+  { // once this video is going (or paused), the Play button becomes Pause on the left and the + Queue button turns into Stop on the right
+    const ps = playback.state(), mineActive = !!c && ps.active && ps.clipId === c.id;
+    $('playVideo').classList.toggle('playing', mineActive); $('cStop').tabIndex = mineActive ? 0 : -1; $('cStop').setAttribute('aria-hidden', String(!mineActive)); $('cQueueAdd').tabIndex = mineActive ? -1 : 0; $('cQueueAdd').setAttribute('aria-hidden', String(mineActive));
+  }
+  playback.notify();
+}
+// The video bar in the middle column: stays in view whatever tab or photo is chosen, because it follows the video that is playing, not the one picked on the shelf.
+{
+  const bar = $('vidbar'), nm = $('vbName'), fill = $('vbFill'), el1 = $('vbElapsed'), el2 = $('vbRemain'), prog = $('vbProg');
+  playback.on((st) => {
+    bar.hidden = !st.active; $('vbStop').hidden = !st.active; // progress in the strip under the Output, the red STOP VIDEO button in the middle column
+    if (!st.active) return;
+    if (nm.textContent !== st.name) { nm.textContent = st.name; nm.title = st.name; bar.title = 'Playing: ' + st.name; }
+    fill.style.width = (st.progress * 100).toFixed(1) + '%';
+    if (el1.textContent !== st.elapsedText) el1.textContent = st.elapsedText;
+    if (el2.textContent !== st.remainingText) el2.textContent = st.remainingText;
+    prog.setAttribute('aria-valuenow', String(Math.round(st.progress * 100)));
+    bar.classList.toggle('paused', st.status === 'paused');
+    bar.dataset.status = st.status;
+    $('vbStop').title = 'Stop ' + st.name;
+  });
+  $('vbStop').onclick = () => { playback.stop(); log('STOP video'); };
 }
 function fmtMs(s) { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 
@@ -2155,12 +2292,22 @@ window.api.on('web:state', (st) => {
   updateWebUI();
 });
 const isSlides = (u) => /docs\.google\.com\/presentation\//i.test(u || '');
+// Show / Take it off: when the page goes on, Show shrinks and Take it off grows into the room it leaves (and back again when it comes off),
+// so it looks like the action was pushed across from one button to the other. The look is in styles.css (#webPair).
+function syncWebPair(isOn) {
+  const row = $('webPair');
+  if (!row || row.classList.contains('on') === !!isOn) return;
+  row.classList.toggle('on', !!isOn);
+  const to = $(isOn ? 'webStop' : 'webShow');
+  to.classList.remove('pushed'); void to.offsetWidth; to.classList.add('pushed'); // restart the little shove
+}
 function updateWebUI() {
   const t = web.error ? 'Could not load: ' + web.error : web.loading ? 'Loading...' : web.on ? (web.title || web.url) : 'No page loaded';
   $('webState').textContent = t; $('tvWebState').textContent = t;
   const live = !!(liveBase() && liveBase().type === 'web');
   $('webStop').disabled = !(live || openScreens().some((s) => s.sent === 'web'));
   $('webShow').disabled = !web.on;
+  syncWebPair(live || openScreens().some((s) => s.sent === 'web'));
   const slides = web.on && isSlides(web.url);
   $('webSlideBox').hidden = !slides; $('tvSlideBox').hidden = !slides;
   if (!slides && webAutoTimer) setWebAuto(0);
@@ -2218,9 +2365,34 @@ async function webLoad(raw) {
   if (!raw) { showModal('Web address', '<p>Type a web address first, for example https://slides.google.com/...</p>', [{ label: 'OK', cls: 'primary' }]); return false; }
   const r = await window.api.webOpen(slidesUrl(raw));
   if (!r.ok) { showModal('Could not open that', `<p>${esc(r.error || 'Try another address.')}</p>`, [{ label: 'OK', cls: 'primary' }]); return false; }
-  $('webUrl').value = raw; $('tvWebUrl').value = raw;
+  $('webUrl').value = raw; $('tvWebUrl').value = raw; if (typeof renderSavedSites === 'function') renderSavedSites();
   return true;
 }
+// ----- Saved sites: kept for good (localStorage is mirrored to the settings file, so they survive closing and reopening Redcast) -----
+let savedSites = (() => { const v = readStore('savedSites', []); return Array.isArray(v) ? v.filter((x) => x && typeof x.url === 'string' && x.url) : []; })();
+const siteKey = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
+const siteName = (u, t) => { const x = String(t || '').trim(); if (x) return x.length > 40 ? x.slice(0, 40) + '...' : x; try { return new URL(/^https?:/i.test(u) ? u : 'https://' + u).hostname.replace(/^www\./, ''); } catch (e) { return u; } };
+function persistSites() { try { localStorage.setItem('savedSites', JSON.stringify(savedSites)); } catch (e) { /* ignore */ } }
+function renderSavedSites() {
+  const sel = $('webSaved'), cur = sel.value;
+  sel.innerHTML = '';
+  sel.add(new Option(savedSites.length ? 'Saved sites (' + savedSites.length + ')...' : 'No saved sites yet', ''));
+  savedSites.forEach((x, i) => sel.add(new Option(x.name + '  -  ' + x.url.replace(/^https?:\/\/(www\.)?/i, '').slice(0, 50), String(i))));
+  sel.value = cur && sel.querySelector(`option[value="${cur}"]`) ? cur : '';
+  $('webForget').disabled = sel.value === '';
+  const typed = siteKey($('webUrl').value), have = !!typed && savedSites.some((x) => siteKey(x.url) === typed);
+  $('webSave').disabled = !typed || have; $('webSave').textContent = have ? 'Saved' : 'Save site';
+}
+$('webSave').onclick = () => {
+  const url = $('webUrl').value.trim();
+  if (!url) return;
+  if (!savedSites.some((x) => siteKey(x.url) === siteKey(url))) { savedSites.push({ name: siteName(url, web.on && siteKey(web.url) === siteKey(slidesUrl(url)) ? web.title : ''), url }); persistSites(); log('Saved site: ' + url); }
+  renderSavedSites();
+};
+$('webForget').onclick = () => { const i = Number($('webSaved').value); if (!Number.isInteger(i) || !savedSites[i]) return; log('Forgot saved site: ' + savedSites[i].url); savedSites.splice(i, 1); persistSites(); $('webSaved').value = ''; renderSavedSites(); };
+$('webSaved').onchange = () => { const x = savedSites[Number($('webSaved').value)]; $('webForget').disabled = !x; if (x) { $('webUrl').value = x.url; renderSavedSites(); $('webSaved').value = String(savedSites.indexOf(x)); $('webForget').disabled = false; webLoad(x.url); } };
+$('webUrl').addEventListener('input', renderSavedSites);
+renderSavedSites();
 $('webLoad').onclick = () => webLoad($('webUrl').value);
 $('tvWebLoad').onclick = () => webLoad($('tvWebUrl').value);
 $('webUrl').onkeydown = (e) => { if (e.key === 'Enter') webLoad($('webUrl').value); };
@@ -2412,7 +2584,14 @@ function drawDisplayFrames(now) {
   if (view === 'Settings' && settingsPage === 'lower') drawLookSample('name', now);
   if (view === 'Settings' && settingsPage === 'cards') drawLookSample('card', now);
   screens.forEach((s) => {
-    if (s.link.pc && isPicture(s.sent) && now - s.last >= 1000 / extFps() - 3) { s.last = now; drawSource(s.ctx, s.sent, s.cv.width, s.cv.height, screenClip(s)); }
+    if (s.link.pc && isPicture(s.sent) && now - s.last >= 1000 / extFps() - 3) {
+      s.last = now; drawSource(s.ctx, s.sent, s.cv.width, s.cv.height, screenClip(s));
+      if (s.fade && s.fcv) { // the old picture melts away over the new one
+        if (!s.fade.start) s.fade.start = now;
+        const t = (now - s.fade.start) / s.fade.dur;
+        if (t >= 1) s.fade = null; else { s.ctx.globalAlpha = 1 - t * t * (3 - 2 * t); s.ctx.drawImage(s.fcv, 0, 0); s.ctx.globalAlpha = 1; }
+      }
+    }
   });
 }
 
@@ -2478,15 +2657,23 @@ function screenNotOpen(s) {
     { label: 'Cancel', cls: 'ghost' }, ...(s ? [{ label: 'Open it now', cls: 'primary', onClick: () => openScreen(s) }] : []),
   ]);
 }
-async function openScreen(s) {
+async function openScreen(s, opts) {
   const go = async () => {
     const r = await window.api.openTv(s.id);
     if (r.ok) { s.open = true; s.link.ready = false; s.sent = 'off'; } // shows what is selected as soon as the window says it is ready
     else banner('Could not open that screen: ' + r.error);
     updatePills(); renderScreens(); updateDispUI();
+    return !!r.ok;
   };
-  if (s.isMain) showModal('Main screen', '<p>That is your main screen, so it opens as a small test window instead of covering this app.</p>', [{ label: 'Cancel', cls: 'ghost' }, { label: 'Open test window', cls: 'primary', onClick: go }]);
-  else await go();
+  if (s.isMain && !(opts && opts.auto)) { showModal('Main screen', '<p>That is your main screen, so it opens as a small test window instead of covering this app.</p>', [{ label: 'Cancel', cls: 'ghost' }, { label: 'Open test window', cls: 'primary', onClick: go }]); return false; }
+  return go();
+}
+// SEND opens the screen by itself when it is off, and waits until its window is ready to show a picture. Nobody has to press Open first.
+async function ensureScreenOpen(s) {
+  if (s.open) return true;
+  if (!(await openScreen(s, { auto: true }))) return false;
+  for (let i = 0; i < 100 && s.open && !s.link.ready; i++) await new Promise((r) => setTimeout(r, 50));
+  return s.open;
 }
 function closeScreen(s) { window.api.closeTv(s.id); }
 window.api.on('tv:closed', (id) => {
@@ -2497,7 +2684,16 @@ window.api.on('tv:closed', (id) => {
 });
 const mediaInUse = () => { const b = liveBase(); return (b && b.type === 'media') || openScreens().some((s) => s.sent === 'media'); };
 // interactive = the person pressed SEND (so explain problems); otherwise it is the screen opening
+let extFade = readStore('extFade', 'fade') === 'cut' ? 'cut' : 'fade'; // how an external screen changes: 'fade' (smooth) or 'cut' (at once)
+const screenKey = (s) => s.sent + ':' + (s.sent === 'media' ? screenClip(s) : '');
+function startScreenFade(s, fromPicture) { // keep a copy of what is on the screen now; the new picture is faded in over it
+  if (!s.fcv) { s.fcv = document.createElement('canvas'); s.fcv.width = s.cv.width; s.fcv.height = s.cv.height; }
+  const c = s.fcv.getContext('2d'); c.globalAlpha = 1; c.fillStyle = '#000'; c.fillRect(0, 0, s.fcv.width, s.fcv.height);
+  if (fromPicture) c.drawImage(s.cv, 0, 0);
+  s.fade = { start: 0, dur: 700 }; // the clock starts with the first new frame
+}
 function applyScreen(s, interactive) {
+  const prevKey = screenKey(s), wasPicture = isPicture(s.sent) && !!s.link.pc;
   let src = s.armed;
   if (src === 'media') {
     const sc = clipById(selClipId);
@@ -2508,29 +2704,38 @@ function applyScreen(s, interactive) {
   if (src === 'web' && !web.on) { if (interactive) { showModal('No web page yet', '<p>Type a web address and press Load first.</p>', [{ label: 'OK', cls: 'primary' }]); return; } src = 'black'; }
   const was = s.sent;
   if (was === 'media' && src !== 'media' && pb.target === 'tv' && !openScreens().some((o) => o !== s && o.sent === 'media')) { try { curPlayer().el.pause(); } catch (e) { /* ignore */ } }
-  s.sent = src;
+  s.sent = src; s.picked = false;
+  if (isPicture(src) && extFade === 'fade' && screenKey(s) !== prevKey) startScreenFade(s, wasPicture); else if (!isPicture(src) || extFade === 'cut') s.fade = null;
   pushScreen(s);
   if (isPicture(src)) { if (!s.link.pc) startLink(s); } else stopLink(s);
   applyAudioMode(); updatePills();
   log(`External display ${screenName(s)}: ${SRC_NAMES[src]}`);
   renderScreens(); updateDispUI(); updateMediaUI();
 }
-function sendScreen(s) {
+// The things SEND needs before it can put the chosen source up; says what is missing in words.
+function screenSourceOk(s) {
+  if (s.armed === 'media' && !clipById(selClipId) && !pb.clip) { showModal('Nothing chosen', '<p>Pick a video or photo in Videos &amp; Photos first.</p>', [{ label: 'OK', cls: 'primary' }]); return false; }
+  if (s.armed === 'web' && !web.on) { showModal('No web page yet', '<p>Type a web address and press Load first.</p>', [{ label: 'OK', cls: 'primary' }]); return false; }
+  return true;
+}
+async function sendScreen(s) {
   s = s || activeScreen();
   if (!s) { showModal('No screen', '<p>No external monitor was found. Plug one in and press Refresh in Settings > Status &amp; log.</p>', [{ label: 'OK', cls: 'primary' }]); return; }
-  if (!s.open) { screenNotOpen(s); return; }
+  if (!s.open) { // first send: open the screen, then show what is chosen
+    if (!screenSourceOk(s)) return;
+    if (!(await ensureScreenOpen(s))) return;
+  }
   applyScreen(s, true);
 }
-function screenShort(s) { return s.label.replace(/ - MAIN SCREEN/, '').replace(/ at \(.*\)/, ''); }
+function screenShort(s) { return s.label.replace(/ - MAIN SCREEN/, '').replace(/ at \(.*\)/, '').replace(/\s*-?\s*\d{3,5}\s*[x\u00d7]\s*\d{3,5}/i, '').trim() || s.label; } // just the monitor's name: no size, no position
 function renderScreens() {
   const box = $('screenList');
   box.innerHTML = '';
   if (!screens.size) box.innerHTML = '<div class="small">No monitors found.</div>';
   else if (!visibleScreens().length) box.innerHTML = '<div class="small">All screens are hidden. Show them again in Settings &gt; Screens.</div>';
   visibleScreens().forEach((s, idx) => {
-    const n = idx + 1;
-    const c = mk('div', 'scard' + (s.id === activeId ? ' on' : ''));
-    c.innerHTML = `<div class="sname"><span class="snum">${n}</span>${esc(screenName(s))}${s.id === activeId ? ' <em class="seltag">Selected</em>' : ''}</div><div class="sstat">${s.isMain ? 'This computer\'s own screen - ' : ''}${s.open ? 'On: showing ' + SRC_NAMES[s.sent] : 'Off'}</div>`;
+    const c = mk('div', 'scard' + (s.id === activeId ? ' on' : '') + (s.open ? ' live' : ''));
+    c.innerHTML = `<span class="sdot" aria-hidden="true"></span><div class="stext"><div class="sname"><span class="snum">${idx + 1}</span><span class="snm">${esc(screenName(s))}</span></div><div class="sstat">${s.open ? 'ON - ' + SRC_NAMES[s.sent] : 'OFF'}${s.isMain ? ' - this PC' : ''}</div></div>`;
     const b = mk('button', s.open ? '' : 'primary', s.open ? 'Close' : 'Open');
     b.onclick = (e) => { e.stopPropagation(); if (s.open) closeScreen(s); else openScreen(s); };
     c.appendChild(b);
@@ -2538,33 +2743,70 @@ function renderScreens() {
     box.appendChild(c);
   });
 }
+// Is something different chosen from what is on this screen? (A different source, or a different video / photo.) A screen that is off has nothing on it, so anything picked counts.
+function screenDiffers(s) {
+  if (!s) return false;
+  if (!s.open) return !!s.picked;
+  if (s.armed !== s.sent) return true;
+  if (s.armed === 'media') { const shown = s.img || pb.clip; return !!selClipId && selClipId !== shown; }
+  return false;
+}
 function updateDispUI() {
   const s = activeScreen(), n = openScreens().length;
   document.querySelectorAll('#viewTV .srcs button').forEach((b) => b.classList.toggle('on', !!s && b.dataset.src === s.armed));
   $('btnDispSend').disabled = !s;
   $('screenAudio').checked = !!s && !s.mute; $('screenAudio').disabled = !s;
-  $('btnDispSend').classList.toggle('ready', !!s && (s.armed !== s.sent || !s.open));
-  $('dispSendSub').textContent = !s ? 'No screen' : s.armed === s.sent && s.open ? `${SRC_NAMES[s.armed]} is on this screen` : `Put ${SRC_NAMES[s.armed]} on this screen`;
-  $('dispNow').textContent = n ? `${n} screen${n > 1 ? 's' : ''} on` : 'Off';
-  $('tvDot').className = 'dot' + (s && s.open ? ' blue' : '');
-  $('tvNote').textContent = !s ? (screens.size ? 'All screens are hidden. Show one again in Settings > Screens.' : 'No external monitor was found.') : s.open ? `${screenName(s)} is showing: ${SRC_NAMES[s.sent]}. This picture is what SEND will put up.` : `${screenName(s)} is off. Press Open on it in the list.`;
-  { // which screen is being changed, said clearly in four places
-    const vis = visibleScreens(), num = s ? vis.indexOf(s) + 1 : 0, nm = s ? screenName(s) : 'No screen';
-    $('tvTargetName').textContent = s ? (vis.length > 1 ? `Screen ${num}: ${nm}` : nm) : nm;
-    $('tvTargetState').textContent = !s ? '' : s.open ? 'On' : 'Off';
-    $('tvTarget').classList.toggle('on', !!s && s.open); $('tvTarget').classList.toggle('none', !s);
-    $('tvBadge').textContent = s ? `PREVIEW OF ${nm.toUpperCase()}` : 'NO SCREEN';
-    $('dispSendMain').textContent = s ? `SEND TO ${nm.toUpperCase().slice(0, 22)}` : 'SEND TO SCREEN';
-    $('screenAudioLbl').textContent = s ? `Play video sound on ${nm}` : 'Play video sound on this screen';
-  }
+  const differs = screenDiffers(s), pickedName = s && s.armed === 'media' && clipById(selClipId) ? clipById(selClipId).name : '';
+  const nm = s ? screenName(s) : 'No screen';
+  $('btnDispSend').classList.toggle('ready', differs);
+  $('dispSendMain').textContent = 'SEND';
+  $('dispSendSub').textContent = !s ? 'No screen' : differs ? (pickedName || SRC_NAMES[s.armed]) : 'Already on screen';
+  $('dispNow').textContent = n ? `${n} on` : 'Off';
+  $('tvDot').className = 'dot' + (s && s.open ? ' green' : '');
+  $('tvBadge').textContent = s ? `${nm.toUpperCase()} - ${s.open ? 'ON' : 'OFF'}` : 'NO SCREEN';
+  $('screenAudioLbl').textContent = 'Sound on this screen';
+  { const isWeb = !!s && s.armed === 'web'; $('tvNote').textContent = !s ? (screens.size ? 'All screens are hidden. Show one in Settings.' : 'No external monitor found.') : isWeb ? 'Click, scroll and type on the picture to use the page.' : ''; }
   $('btnDisplay').classList.toggle('live', n > 0);
-  $('viewTV').classList.toggle('mediamode', !!s && s.armed === 'media');
-  { const isWeb = !!s && s.armed === 'web'; $('viewTV').classList.toggle('webmode', isWeb); $('tvWebBox').hidden = !isWeb; if (isWeb) $('tvNote').textContent = 'Click, scroll and type on this picture to use the page. Your mouse is never on the screen people see. SEND puts the page up.'; updateWebUI(); }
+  $('viewTV').classList.toggle('mediamode', !!s && s.armed === 'media'); try { fitTv(); } catch (e) { /* start-up */ }
+  { const isWeb = !!s && s.armed === 'web'; $('viewTV').classList.toggle('webmode', isWeb); $('tvWebBox').hidden = !isWeb; updateWebUI(); }
   markOnScreen();
 }
-document.querySelectorAll('#viewTV .srcs button').forEach((b) => { b.onclick = () => { const s = activeScreen(); if (!s) return; s.armed = b.dataset.src; updateDispUI(); updateMediaUI(); }; });
+document.querySelectorAll('#viewTV .srcs button').forEach((b) => { b.onclick = () => { const s = activeScreen(); if (!s) return; s.armed = b.dataset.src; s.picked = true; updateDispUI(); updateMediaUI(); }; });
 $('btnDisplay').onclick = () => setView('TV');
+// External page, video / photo view: the picture sits above the list of media. The picture scales with the space, and the bar between them can be dragged to give the list or the picture more room.
+let tvPrevW = Number(readStore('tvPrevW', 0)) || 0; // 0 = automatic
+function tvLimits() {
+  const pm = document.querySelector('#viewTV .pagemain'), H = pm.clientHeight, W = pm.clientWidth;
+  const chrome = 28 + 8 * 2 + 12; // padding, two gaps, the drag bar
+  return { lo: 240, hi: Math.max(240, Math.min(W - 40, (H - chrome - 130) * 16 / 9)), auto: Math.min(640, (H - chrome - 230) * 16 / 9) };
+}
+function fitTv() {
+  const v = $('viewTV'); if (v.hidden || !v.classList.contains('mediamode')) return;
+  const L = tvLimits(); v.style.setProperty('--tvw', Math.round(Math.max(L.lo, Math.min(tvPrevW || L.auto, L.hi))) + 'px');
+}
+window.addEventListener('resize', fitTv);
+{
+  const bar = $('tvSplit');
+  const set = (w, save) => { const L = tvLimits(); tvPrevW = w ? Math.round(Math.max(L.lo, Math.min(w, L.hi))) : 0; if (save) { try { localStorage.setItem('tvPrevW', JSON.stringify(tvPrevW)); } catch (e) { /* ignore */ } } fitTv(); };
+  bar.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); bar.setPointerCapture(e.pointerId); bar.classList.add('drag');
+    const move = (ev) => { const top = document.querySelector('#viewTV .stagebox').getBoundingClientRect().top; set((ev.clientY - top - 14) * 16 / 9, false); };
+    const up = () => { bar.classList.remove('drag'); bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up); set(tvPrevW, true); };
+    bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
+  });
+  bar.addEventListener('dblclick', () => set(0, true));
+  bar.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { const cur = tvPrevW || tvLimits().auto; set(cur + (e.key === 'ArrowDown' ? 40 : -40), true); e.preventDefault(); } // down = bigger picture
+    else if (e.key === 'Home' || e.key === 'Escape') { set(0, true); e.preventDefault(); }
+  });
+}
 $('btnDispSend').onclick = () => sendScreen();
+function syncFadeSeg() {
+  const seg = $('fadeSeg'); seg.dataset.mode = extFade;
+  seg.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.f === extFade); b.setAttribute('aria-pressed', String(b.dataset.f === extFade)); });
+}
+document.querySelectorAll('#fadeSeg button').forEach((b) => { b.onclick = () => { extFade = b.dataset.f === 'cut' ? 'cut' : 'fade'; try { localStorage.setItem('extFade', JSON.stringify(extFade)); } catch (e) { /* ignore */ } syncFadeSeg(true); }; });
+syncFadeSeg();
 $('screenAudio').onchange = () => { const s = activeScreen(); if (!s) return; s.mute = !$('screenAudio').checked; if (s.open) pushScreen(s); };
 $('btnDispPlay').onclick = () => togglePlay('tv');
 $('btnDispRestart').onclick = () => { const p = curPlayer(); if (p.clip === selClipId) p.el.currentTime = 0; };

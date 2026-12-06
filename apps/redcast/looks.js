@@ -164,12 +164,13 @@ const BASE_STYLE = {
 };
 const fromDesign = (id, extra) => Object.assign({}, BASE_STYLE, designById(id).s, extra || {});
 // Out of the box every kind of lower third and name moves in its own way, and none of them rely on the light sweep.
+const COUNTDOWN_BOX_H = 150; // was 280; the full lower third boxes are 280-300 high, the countdown does not need that much of the picture
 const LOOK_DEFAULTS = {
   verse: fromDesign('modern-dark', { boxH: 300, anim: 'rise', animMs: 550 }),
   name: fromDesign('plate-navy', { boxW: 900, boxH: 150, boxX: 100, boxBottom: 110, anim: 'slide', animMs: 600 }),
   welcome: fromDesign('burgundy', { align: 'center', anim: 'unfold', animMs: 750 }),
   thanks: fromDesign('glass-blue', { align: 'center', anim: 'fade', animMs: 1100 }),
-  countdown: fromDesign('neon-cyan', { align: 'center', anim: 'flip', animMs: 650 }),
+  countdown: fromDesign('modern-dark', { align: 'center', anim: 'flip', animMs: 650, boxH: COUNTDOWN_BOX_H }), // compact: it only has to hold one line of words and the time
   follow: fromDesign('wave-sunset', { align: 'center', anim: 'bounce', animMs: 800 }),
   give: fromDesign('angled-teal', { align: 'center', anim: 'curtain', animMs: 700 }),
   message: fromDesign('frame-gold', { align: 'center', anim: 'typewriter', animMs: 900 }),
@@ -1020,7 +1021,8 @@ function countdownText(it) {
   }
   if (left <= 0) return { big: 'Starting now', over: true };
   const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
-  return { big: h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`, over: false };
+  const mm = it.mode === 'service' ? String(m) : String(m).padStart(2, '0'); // the minutes countdown always reads MM:SS (05:00)
+  return { big: h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${mm}:${String(s).padStart(2, '0')}`, over: false };
 }
 // Each kind of card moves in its own way as well as using its own entrance:
 // Welcome: the lettering tightens. Thank you: the words rise slowly. Countdown: it ticks each second.
@@ -1065,11 +1067,11 @@ function drawCardItem(ctx, it, e) {
     if (show) {
       const cd = countdownText(it), g0 = ctx.globalAlpha;
       const cl = String(it.a || 'Service starts in').toUpperCase();
-      fitText(ctx, cl, 'bold', h * 0.15, it.w * 0.8, st.font); ctx.fillStyle = st.titleColor; ctx.globalAlpha = g0 * a1;
-      ctx.fillText(cl, cx, it.y + h * 0.3);
+      fitText(ctx, cl, 'bold', h * (h < 200 ? 0.18 : 0.15), it.w * 0.8, st.font); ctx.fillStyle = st.titleColor; ctx.globalAlpha = g0 * a1; // a little bigger in the compact box so it stays readable
+      ctx.fillText(cl, cx, it.y + h * (h < 200 ? 0.31 : 0.3));
       spaced(0);
       const sz = fitText(ctx, cd.big, 'bold', h * (cd.small ? 0.2 : 0.46), it.w * 0.7, st.font);
-      const tick = cd.over || cd.small ? 1 : 1 + 0.07 * Math.pow(1 - (Date.now() % 1000) / 1000, 6); // a little tick each second
+      const tick = cd.over || cd.small ? 1 : 1 + 0.012 * Math.pow(1 - (Date.now() % 1000) / 1000, 6); // a very small tick each second (it used to pulse much more)
       ctx.fillStyle = cd.over ? st.accent : st.nameColor; ctx.globalAlpha = g0 * a2;
       ctx.save(); ctx.translate(cx, it.y + h * 0.3 + sz + h * 0.04); ctx.scale(tick, tick); ctx.fillText(cd.big, 0, -sz * 0.1 * (tick - 1) * 4); ctx.restore();
       ctx.globalAlpha = g0;

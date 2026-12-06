@@ -39,9 +39,10 @@
   </section>
 
   <aside id="rail">
-    <button id="btnGo" title="Ctrl+Enter" class="send"><span>SEND</span><small>Preview to Output</small></button>
+    <button id="btnGo" class="send"><span>SEND</span><small>Preview to Output</small></button>
     <button id="btnClear">CLEAR ALL</button>
     <button id="btnDisplay" class="disp"><span>EXTERNAL</span><small id="dispNow">Off</small></button>
+    <button id="vbStop" class="vidstop" hidden title="Stop the video that is playing">&#9632; STOP VIDEO</button>
     <div class="picsrc" id="picSrcBox"><div class="small">Picture to Preview</div><div class="seg" id="picSeg"><button data-p="camera" class="on">Camera</button><button data-p="screen">Screen</button></div></div>
     <div class="spacer"></div>
     <button id="btnStream" class="stream">START STREAM</button>
@@ -52,9 +53,10 @@
     <div class="canvasbox"><span class="badge"><i class="dot" id="outDot"></i><span id="liveBadge">OUTPUT</span></span><canvas id="liveCanvas" width="1920" height="1080" tabindex="0"></canvas><div class="ztools"><button class="zExit">Exit full view (Esc)</button></div></div>
     <div class="strip">
       <span class="onscreen"><span class="sub">On screen</span><span id="onnow" class="chips"></span></span>
+      <div id="vidbar" class="vidprog" hidden aria-label="Video progress"><span id="vbName" hidden></span><span id="vbElapsed" class="vbt">0:00</span><div class="vbprog" id="vbProg" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="vbFill"></i></div><span id="vbRemain" class="vbt">-0:00</span></div>
       <span class="audiobox">
         <span class="meters" title="Output audio: keep the loudest parts in the yellow, out of the red"><span class="mbar"><i id="mL"></i><b class="pk" id="pkL"></b></span><span class="mbar"><i id="mR"></i><b class="pk" id="pkR"></b></span></span>
-        <button id="btnTech" class="tech" title="Shows the Please stand by screen and cuts the audio">Tech error</button>
+        <button id="btnTech" class="tech" title="Shows the Please stand by screen and cuts the audio. Press once, then press and hold for 2 seconds.">Tech error</button>
       </span>
     </div>
   </section>
@@ -108,16 +110,20 @@
           <div class="bhead"><span id="playHead">Play</span></div>
           <div class="cplay">
             <div id="cNow" class="cnow">Pick a video or photo from the shelf</div>
-            <div id="playVideo" hidden>
-              <div class="seg tseg" id="targetSeg"><button data-t="stream">Stream</button><button data-t="tv">External</button><button data-t="both">Both</button></div>
-              <div class="row"><button id="cPlay" class="primary wide">Play</button><button id="cStop">Stop</button><button id="cQueueAdd">+ Queue</button></div>
-              <div class="row"><input type="range" id="cSeek" min="0" max="1000" value="0"><span id="cTime" class="small">0:00 / 0:00</span></div>
-              <div class="checks"><label class="check"><input type="checkbox" id="cLoop"> Loop this video</label>
-              <label class="check"><input type="checkbox" id="vidSpeakersQuick"> Also play its sound on this computer</label></div>
-              <div class="two">
-                <div><label>When it ends: External</label><select id="endTv"><option value="black">Go to black</option><option value="hold">Hold last frame</option><option value="back">Go back to what was before</option></select></div>
-                <div><label>When it ends: Stream</label><select id="endStream"><option value="camera">Back to camera or screen</option><option value="hold">Hold last frame</option></select></div>
+            <div id="playVideo" class="vplay" hidden>
+              <div class="vtarget"><span class="vlab">Play on</span><div class="seg tseg" id="targetSeg"><button data-t="stream">Stream</button><button data-t="tv">External</button><button data-t="both">Both</button></div></div>
+              <div class="row vmain"><button id="cPlay" class="primary wide">Play</button><span class="vsw"><button id="cQueueAdd" title="Add this video to the queue">+ Queue</button><button id="cStop" class="vstop" title="Stop this video" tabindex="-1" aria-hidden="true">Stop</button></span></div>
+              <div class="vseek"><input type="range" id="cSeek" min="0" max="1000" value="0"><span id="cTime" class="small">0:00 / 0:00</span></div>
+              <div class="vopts">
+                <label class="switch mini"><input type="checkbox" id="cLoop"><span class="track" aria-hidden="true"></span><span class="swtext"><b>Loop</b></span></label>
+                <label class="switch mini" title="Also play the video's sound through this computer's speakers"><input type="checkbox" id="vidSpeakersQuick"><span class="track" aria-hidden="true"></span><span class="swtext"><b>PC sound</b></span></label>
               </div>
+              <details class="endopts"><summary>When it ends</summary>
+                <div class="two">
+                  <div><label>External</label><select id="endTv"><option value="black">Go to black</option><option value="hold">Hold last frame</option><option value="back">Go back to what was before</option></select></div>
+                  <div><label>Stream</label><select id="endStream"><option value="camera">Back to camera or screen</option><option value="hold">Hold last frame</option></select></div>
+                </div>
+              </details>
             </div>
             <div id="playPhoto" hidden>
               <div class="row"><button id="pAdd" class="primary wide">Add to Preview</button><button id="pPhotoTv">Show on screen</button></div>
@@ -140,10 +146,11 @@
         <div class="bcol">
           <div class="bhead"><span>Web page</span><span id="webState" class="qinfo"></span></div>
           <div class="cplay">
-            <div class="row nomt"><input type="text" id="webUrl" placeholder="Paste a web address (https://...)" spellcheck="false"><button id="webLoad" class="primary">Load</button></div>
+            <div class="row nomt"><input type="text" id="webUrl" placeholder="Paste a web address (https://...)" spellcheck="false"><button id="webLoad" class="primary">Load</button><button id="webSave" title="Keep this web address for good, so it is still here after Redcast is closed">Save site</button></div>
+            <div class="row" id="webSavedRow"><select id="webSaved" title="Sites you saved. They stay after Redcast is closed."></select><button id="webForget" title="Remove the chosen site from the saved list">Forget</button></div>
             <div class="row"><button id="webBack">Back</button><button id="webReload">Reload</button><button id="webClose">Close page</button></div>
             <div class="row"><div class="seg tseg" id="webTargetSeg"><button data-t="stream" class="on">Stream</button><button data-t="tv">External</button><button data-t="both">Both</button></div></div>
-            <div class="row"><button id="webShow" class="primary wide">Show it</button><button id="webStop">Take it off</button></div>
+            <div class="row" id="webPair"><button id="webShow" class="primary wide" title="Once it is on, click, scroll and type right on the Output picture. Double-click the picture to make it bigger. Your mouse is never in what people see.">Show it</button><button id="webStop">Take it off</button></div>
             <div class="small">Once it is on, click, scroll and type right on the Output picture. Double-click the picture to make it bigger. Your mouse is never in what people see.</div>
           </div>
         </div>
@@ -210,27 +217,26 @@
   <div class="pagemain">
     <div class="stagebox"><span class="badge"><i class="dot" id="tvDot"></i><span id="tvBadge">SELECTED SCREEN</span></span><canvas id="dispCanvas" width="1280" height="720" tabindex="0"></canvas></div>
     <div class="pagenote" id="tvNote"></div>
+    <div id="tvSplit" class="tvsplit" role="separator" aria-orientation="horizontal" tabindex="0" title="Drag up or down to change the size of the picture and the list. Double-click to reset."></div>
     <div class="tvshelf">
       <div class="bhead"><span>Pick a video or photo</span><span id="tvPickName" class="qinfo"></span><button id="tvClipAdd" class="small primary">Add files...</button></div>
       <div id="tvClipList" class="scroll cliptiles tvtiles"></div>
     </div>
   </div>
   <aside class="inspector">
-    <div class="tvtarget" id="tvTarget" hidden><small>You are changing</small><b id="tvTargetName">No screen</b><span id="tvTargetState">Off</span></div>
     <div class="isec">
-      <div class="ilabel">Pick the screen to change</div>
+      <div class="ilabel"><span>Screens</span><button id="btnScreensManage" class="link">Rename / hide</button></div>
       <div id="screenList" class="screenlist"></div>
-      <div class="row"><button id="btnScreensManage" class="small">Rename or hide screens...</button></div>
     </div>
     <div class="isec">
-      <div class="ilabel">Choose what it shows</div>
+      <div class="ilabel">Show</div>
       <div class="srcs">
-        <button data-src="live"><b>Output</b><small>What viewers see on the stream</small></button>
-        <button data-src="preview"><b>Preview</b><small>Your next look</small></button>
-        <button data-src="media"><b>Video or photo</b><small>The one picked in the list on the left</small></button>
-        <button data-src="web"><b>Web page</b><small>A web address you can click, scroll and type in</small></button>
-        <button data-src="pattern"><b>Test pattern</b><small>Colour bars</small></button>
-        <button data-src="black"><b>Black</b><small>Blank screen</small></button>
+        <button data-src="media" title="The video or photo picked in the list">Video / photo</button>
+        <button data-src="live" title="What viewers see on the stream">Output</button>
+        <button data-src="preview" title="Your next look">Preview</button>
+        <button data-src="web" title="A web address you can click, scroll and type in">Web page</button>
+        <button data-src="pattern" title="Colour bars">Test pattern</button>
+        <button data-src="black" title="A blank screen">Black</button>
       </div>
       <div id="tvWebBox" hidden>
         <label class="first">Web address</label>
@@ -245,14 +251,15 @@
       </div>
     </div>
     <div class="isec">
-      <div class="ilabel">Send it</div>
-      <button id="btnDispSend" class="send"><span id="dispSendMain">SEND TO SCREEN</span><small id="dispSendSub">Nothing chosen</small></button>
+      <div class="sendrow">
+        <button id="btnDispSend" class="send"><span id="dispSendMain">SEND</span><small id="dispSendSub">Nothing chosen</small></button>
+        <div class="fadeseg" id="fadeSeg" data-mode="fade" role="group" aria-label="How the screen changes"><span class="thumb" aria-hidden="true"></span><button type="button" data-f="fade" class="on" title="The new picture fades in over the old one">Fade</button><button type="button" data-f="cut" title="The new picture replaces the old one at once">Cut</button></div>
+      </div>
       <div id="vidCtl" class="row" hidden>
         <button id="btnDispPlay" class="primary">Play here</button><button id="btnDispRestart">Restart</button>
         <input type="range" id="dispSeek" min="0" max="1000" value="0"><span id="dispTime" class="small">0:00 / 0:00</span>
       </div>
-      <label class="check"><input type="checkbox" id="screenAudio" checked> <span id="screenAudioLbl">Play video sound on this screen</span></label>
-      <div class="small">Turn the sound off for screens whose speakers are tied to the sound board.</div>
+      <label class="switch mini"><input type="checkbox" id="screenAudio" checked><span class="track" aria-hidden="true"></span><span class="swtext"><b id="screenAudioLbl">Sound on this screen</b></span></label>
     </div>
   </aside>
 </div>
@@ -311,11 +318,17 @@
       </div></div></section>
 <section class="spage" data-page="bible" hidden><h2 class="ptitle">Bible translations</h2><div class="cards one"><div class="card">
   <p class="notice"><b>Check before you use them.</b> Translations are downloaded from the public GitHub repository <b>Zowesoft/bible-database</b>, not from Redcast, and are not shipped with it. Most modern translations are copyrighted: make sure you are allowed to use each one, and stay inside the publisher's quoting limits, before it goes on a stream. (The EHV, for example, allows up to 1,000 verses without written permission.)</p>
-  <p class="small">Press Download on the ones you want. A downloaded translation is kept on this computer, works without internet, and starts showing in the Bible finder. Use the boxes to show or hide it any time.</p>
-  <div class="row"><button id="btnBibleDlAll">Download all</button><button id="btnBibleUsual">Show only the usual ones</button><button id="btnBibleAll">Show all downloaded</button></div>
-  <div class="small" id="bibleAddInfo"></div>
+  <p class="small bintro">Download the ones you want: they are kept on this computer and work without internet. Switch a translation on to show it in the Bible finder.</p>
+  <div class="btool">
+    <input type="text" id="bibleFind" placeholder="Find a translation..." aria-label="Find a translation" autocomplete="off">
+    <span class="grow"></span>
+    <button id="btnBibleUsual" title="Show only the usual ones: KJV, WEB, ASV, BBE, EHV, NIV">Usual ones only</button>
+    <button id="btnBibleAll">Show all downloaded</button>
+    <button id="btnBibleDlAll" class="primary">Download all</button>
+  </div>
+  <div class="small bsum" id="bibleAddInfo"></div>
   <div id="bibleList" class="biblelist"></div>
-  <p class="small"><button id="btnBibleAdd" class="linkbtn">No internet? Add translations from a folder on this computer...</button></p>
+  <p class="small bfoot"><button id="btnBibleAdd" class="linkbtn">No internet? Add translations from a folder on this computer...</button></p>
   <p class="small">Redcast always shows the translation's initials with the verse, and warns when the EHV count for a service gets near 1,000.</p>
 </div></div></section>
 <section class="spage" data-page="qr" hidden><h2 class="ptitle">QR code</h2>
@@ -379,7 +392,7 @@
           <div class="small">The audio device is the one chosen under Camera &amp; audio, such as the mixer. A video playing on an external screen uses the video's own sound there (each screen has its own sound switch on the External page).</div>
         </div>
         <div class="card"><h3>Video sound on this computer</h3>
-          <label class="check"><input type="checkbox" id="vidSpeakers"> Also play video sound on this computer's speakers</label>
+          <label class="switch"><input type="checkbox" id="vidSpeakers"><span class="track" aria-hidden="true"></span><span class="swtext"><b>Also play video sound on this computer's speakers</b></span></label>
           <label>Play it through</label><select id="spkSel"></select>
           <label>Speaker volume: <b id="spkVolVal">100%</b></label>
           <input type="range" id="spkVol" min="0" max="100" step="1" value="100">
@@ -472,6 +485,7 @@
 <script src="qr.js"></script>
 <script src="looks.js"></script>
 <script src="pure.js"></script>
+<script src="playback.js"></script>
 <script src="scene.js"></script>
 <script src="app.js"></script>
 </body>
