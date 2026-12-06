@@ -1,7 +1,7 @@
 {
   "id": "redcast",
   "name": "Redcast",
-  "minLauncher": "1.1.0",
+  "minLauncher": "1.1.1",
   "type": "electron",
   "main": "main.js",
   "icon": "assets/icons/redcast.ico",
