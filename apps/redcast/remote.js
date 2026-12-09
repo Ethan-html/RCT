@@ -1,6 +1,7 @@
 // Remote control page. One web page for a phone (and it scales up to a tablet or laptop), reachable only from the church's own network.
-// Two tabs: "Stream" (the Output picture, CLEAR ALL, lower thirds, your own message, a Bible verse, videos and photos)
-// and "Camera" (the Redcam controls). A 4-digit PIN protects all of it; the browser remembers the PIN after the first time.
+// Three tabs: "Stream" (the Output picture, CLEAR ALL, lower thirds, your own message, a Bible verse), "Media" (videos and photos: a big viewer and a shelf)
+// and "Camera" (the Redcam controls). While a video plays, a bar with Pause / Play, Stop, progress and the elapsed / remaining time stays above the tabs.
+// The video bar uses the desktop's playback service (apps/redcast/playback.js) through the same bridge as every other button: video.* below. A 4-digit PIN protects all of it; the browser remembers the PIN after the first time.
 // Open it at  http://<this PC's address>:8766
 // Redcam's own page is passed through this server (the Camera tab), so the same PIN covers it.
 // Nothing is shown to the operator here. The address and PIN are in Settings > Troubleshooting.
@@ -20,7 +21,7 @@ function lanAddresses() { // the PC's addresses on the local network (not 127.0.
   return out;
 }
 
-const OPS = new Set(['state', 'clear', 'tech', 'card', 'message', 'verse', 'play', 'stopvideo']);
+const OPS = new Set(['state', 'clear', 'tech', 'card', 'message', 'verse', 'play', 'stopvideo', 'video.pause', 'video.resume', 'video.toggle', 'video.stop', 'video.restart']); // video.* are the desktop playback service's commands
 
 function create(env) { // env: { log, snapshot(): Promise<dataUrl|null>, call(op, args): Promise<object> }
   const log = (m) => { try { env.log('Remote: ' + m); } catch (e) { /* ignore */ } };
@@ -68,7 +69,7 @@ function create(env) { // env: { log, snapshot(): Promise<dataUrl|null>, call(op
   .view{padding:10px;max-width:1180px;margin:0 auto}
   #camview{padding:0;height:100%;max-width:none}
   #camview iframe{width:100%;height:100%;border:0;background:#000;display:block}
-  #tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#0f1114;border-top:1px solid var(--line)}
+  #tabs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#0f1114;border-top:1px solid var(--line)}
   #tabs button{min-height:56px;font-size:17px}
   #tabs button.cur{background:var(--acc);border-color:var(--acc)}
   .pic{position:relative;background:#000;border:1px solid var(--line);border-radius:12px;overflow:hidden;aspect-ratio:16/9}
@@ -101,10 +102,58 @@ function create(env) { // env: { log, snapshot(): Promise<dataUrl|null>, call(op
     .left{position:sticky;top:0;display:grid;gap:12px}
     .clips{grid-template-columns:1fr 1fr}
     button{min-height:58px}
-    #tabs{grid-template-columns:1fr 1fr;max-width:none}
+    #tabs{max-width:none}
     #pad{grid-template-columns:repeat(3,92px)}
   }
   @media (min-width:820px) and (orientation:portrait){ .main{grid-template-columns:1fr} .left{position:static} }
+  /* The page is always exactly the screen: nothing opens a tab that makes it taller. Long lists scroll inside their own box. */
+  html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+  #app{height:100%;height:100dvh}
+  /* Media tab: a big viewer on black, a play button, and a shelf of thumbnails (it scrolls by itself) */
+  #mediaview{height:100%;display:flex;flex-direction:column;gap:10px;padding:10px;max-width:1180px;margin:0 auto;overflow:hidden}
+  #mstage{position:relative;flex:1 1 0;min-height:0;background:#000;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  #mimg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;background:#000}
+  #mempty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;color:var(--mut)}
+  #mtag{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.65);padding:2px 8px;border-radius:6px;font-size:12px;letter-spacing:.06em;max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #mbar{flex:none;display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}
+  #mname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+  #mgo{min-width:170px}
+  #mgo:disabled{opacity:.55}
+  #shelf{flex:none;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;padding-bottom:4px;scroll-snap-type:x proximity}
+  #shelf button{flex:none;width:112px;min-height:0;padding:0;border-radius:10px;overflow:hidden;text-align:left;background:var(--card);position:relative;scroll-snap-align:start}
+  #shelf button img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}
+  #shelf button span.n{display:block;font-size:11px;font-weight:600;padding:4px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #shelf button span.k{position:absolute;left:4px;top:4px;font-size:9px;letter-spacing:.06em;background:rgba(0,0,0,.65);padding:1px 5px;border-radius:5px}
+  #shelf button.sel{outline:3px solid var(--acc)}
+  #shelf button.now::after{content:"PLAYING";position:absolute;right:4px;top:4px;font-size:9px;letter-spacing:.06em;background:var(--red);padding:1px 5px;border-radius:5px}
+  @media (min-width:820px) and (orientation:landscape){
+    #mediaview{flex-direction:row;flex-wrap:wrap;align-content:stretch}
+    #mstage{flex:1 1 0;min-width:0;height:calc(100% - 68px)}
+    #mbar{order:3;flex:1 0 100%;height:58px}
+    #shelf{order:2;flex-direction:column;width:230px;height:calc(100% - 68px);overflow-y:auto;overflow-x:hidden;scroll-snap-type:none}
+    #shelf button{width:100%}
+  }
+  @media (max-height:460px) and (orientation:landscape){
+    #mediaview{flex-direction:row;flex-wrap:wrap;align-content:stretch;gap:8px;padding:8px}
+    #mstage{flex:1 1 0;min-width:0;height:calc(100% - 62px)}
+    #mbar{order:3;flex:1 0 100%;height:54px} #mbar button{min-height:48px}
+    #shelf{order:2;flex-direction:column;width:150px;height:calc(100% - 62px);overflow-y:auto;overflow-x:hidden}
+    #shelf button{width:100%}
+  }
+  /* Video bar: always above the tabs while a video plays, whatever tab or picture is showing */
+  #vbar{flex:none;display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:8px 10px;background:#0f1114;border-top:2px solid var(--red)}
+  #vbar button{min-height:52px;min-width:72px;padding:8px 12px}
+  #vbar button.stop{background:var(--red);border-color:var(--red)}
+  #vbar.stale{opacity:.55}
+  .vbinfo{min-width:0}
+  .vbname{font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .vbprog{height:8px;border-radius:4px;background:#333;overflow:hidden;margin:6px 0 4px}
+  .vbprog i{display:block;height:100%;width:0;background:var(--red)}
+  #vbar.paused .vbprog i{background:var(--amber)}
+  .vbtimes{display:flex;justify-content:space-between;font-size:13px;font-variant-numeric:tabular-nums}
+  .vbtimes span:last-child{color:var(--mut)}
+  #tabs{grid-template-columns:1fr 1fr 1fr}
+  @media (min-width:820px){ #tabs{grid-template-columns:1fr 1fr 1fr} #vbar{padding:10px 16px} }
 </style></head><body>
 <div id="toast"></div>
 
@@ -149,16 +198,22 @@ function create(env) { // env: { log, snapshot(): Promise<dataUrl|null>, call(op
             <select id="vTr"><option value="kjv">KJV</option><option value="web">WEB</option><option value="asv">ASV</option><option value="bbe">BBE</option></select>
             <div style="margin-top:10px"><button class="pri" id="vGo" style="width:100%">Show verse</button></div>
           </div></details>
-          <details><summary>Videos and photos</summary><div class="body">
-            <div class="clips" id="clips"></div>
-            <div style="margin-top:8px"><button id="vStop" style="width:100%">Stop the video</button></div>
-          </div></details>
         </div>
       </div>
     </div>
+    <div id="mediaview" class="hide">
+      <div id="mstage"><img id="mimg" class="hide" alt=""><div id="mempty">No videos or photos on the shelf yet.</div><span id="mtag" class="hide"></span></div>
+      <div id="mbar"><div id="mname"></div><button class="pri" id="mgo" disabled>Show on Output</button></div>
+      <div id="shelf"></div>
+    </div>
     <div id="camview" class="view hide"><iframe id="cam" title="Camera controls"></iframe></div>
   </div>
-  <div id="tabs"><button id="tStream" class="cur">Stream</button><button id="tCam">Camera</button></div>
+  <div id="vbar" class="hide" aria-label="Video playing">
+    <button id="vbPlay" aria-label="Pause">&#10074;&#10074; Pause</button>
+    <div class="vbinfo"><div class="vbname" id="vbName"></div><div class="vbprog"><i id="vbFill"></i></div><div class="vbtimes"><span id="vbEl">0:00</span><span id="vbRem">-0:00</span></div></div>
+    <button class="stop" id="vbStop" aria-label="Stop the video">&#9632; Stop</button>
+  </div>
+  <div id="tabs"><button id="tStream" class="cur">Stream</button><button id="tMedia">Media</button><button id="tCam">Camera</button></div>
 </div>
 
 <script>
@@ -204,16 +259,84 @@ function create(env) { // env: { log, snapshot(): Promise<dataUrl|null>, call(op
       if(s.translations&&s.translations.length){var tl=s.translations.map(function(t){return t.id}).join(',');if($('vTr').getAttribute('data-ids')!==tl){var cur=$('vTr').value;$('vTr').innerHTML='';s.translations.forEach(function(t){var o=document.createElement('option');o.value=t.id;o.textContent=t.label;$('vTr').appendChild(o)});$('vTr').setAttribute('data-ids',tl);if(cur)$('vTr').value=cur}}
       if(s.viewers!==null&&s.viewers!==undefined){$('viewers').textContent=s.viewers+' watching';$('viewers').classList.remove('hide')}else $('viewers').classList.add('hide');
       if(!loadState.set&&s.minutes){minutes=s.minutes;$('minVal').textContent=minutes;loadState.set=1}
-      var box=$('clips'); box.innerHTML='';
-      if(!s.clips||!s.clips.length){var e=document.createElement('div');e.className='empty';e.textContent='No videos or photos on the shelf yet.';box.appendChild(e)}
-      else s.clips.forEach(function(c){
-        var b=document.createElement('button'),k=document.createElement('span'),n=document.createElement('span');
-        k.className='k';k.textContent=c.kind==='video'?'VIDEO':'PHOTO';n.className='n';n.textContent=c.name;b.appendChild(k);b.appendChild(n);
-        b.onclick=function(){call('play',{id:c.id},c.kind==='video'?'Playing.':'Photo is up.').then(loadState)};
-        box.appendChild(b);
-      });
+      renderShelf(s.clips||[]); if(s.video)applyVideo(s.video);
     }).catch(function(){});
   }
+
+  /* ---- video bar: follows the video that is playing on the church PC (the desktop's playback service), whatever tab is showing ---- */
+  var vs=null, vsAt=0, vsOk=0, vInflight=false;
+  function fmt(x){x=Math.max(0,Math.floor(x||0));var h=Math.floor(x/3600),m=Math.floor((x%3600)/60),q=x%60;return (h?h+':'+(m<10?'0':'')+m:m)+':'+(q<10?'0':'')+q}
+  function applyVideo(st){vs=st;vsAt=Date.now();vsOk=Date.now();renderBar();markNow();syncGo()}
+  function renderBar(){
+    var st=vs,on=!!(st&&st.active);
+    $('vbar').classList.toggle('hide',!on); if(!on)return;
+    var pos=st.positionSec+(st.status==='playing'?(Date.now()-vsAt)/1000:0); if(st.durationSec)pos=Math.min(pos,st.durationSec);
+    var dur=st.durationSec||0;
+    $('vbName').textContent=st.name||'Video';
+    $('vbFill').style.width=(dur?Math.min(100,pos/dur*100):0).toFixed(1)+'%';
+    $('vbEl').textContent=fmt(pos); $('vbRem').textContent='-'+fmt(dur?Math.max(0,dur-pos):0);
+    $('vbar').classList.toggle('paused',st.status==='paused');
+    $('vbar').classList.toggle('stale',Date.now()-vsOk>5000);
+    var pb=$('vbPlay'),paused=st.status==='paused';
+    var t=paused?'\u25B6 Play':'\u275A\u275A Pause'; if(pb.textContent!==t){pb.textContent=t;pb.setAttribute('aria-label',paused?'Play':'Pause')}
+  }
+  function pollVideo(){
+    if(vInflight||document.hidden||$('app').classList.contains('hide'))return; vInflight=true;
+    fetch('/remote/video').then(function(r){if(r.status===401){authFail();return null}return r.json()}).then(function(j){if(j&&j.ok&&j.state)applyVideo(j.state)}).catch(function(){}).then(function(){vInflight=false});
+  }
+  function vcall(op,okText){ return call(op,null,okText).then(function(j){pollVideo();return j}); }
+  $('vbPlay').onclick=function(){
+    if(vs){ /* show the change at once; the next check confirms it */
+      var paused=vs.status==='paused'; vs=Object.assign({},vs,{positionSec:vs.positionSec+(vs.status==='playing'?(Date.now()-vsAt)/1000:0),status:paused?'playing':'paused'}); vsAt=Date.now(); renderBar();
+    }
+    vcall('video.toggle');
+  };
+  $('vbStop').onclick=function(){ vcall('video.stop','Stopped.').then(function(){if(vs)vs=Object.assign({},vs,{active:false});renderBar();syncGo()}); };
+
+  /* ---- Media tab: a big viewer on black, a play button and a shelf. Nothing goes on air until the button is pressed. ---- */
+  var clipList=[], clipSig='', selId=null, selKey='rcRemoteClip';
+  function clipById(id){for(var i=0;i<clipList.length;i++)if(clipList[i].id===id)return clipList[i];return null}
+  function renderShelf(list){
+    var sig=JSON.stringify(list.map(function(c){return [c.id,c.name,c.kind]}));
+    clipList=list; if(sig===clipSig){return} clipSig=sig;
+    var box=$('shelf'); box.innerHTML='';
+    if(selId===null){var sv=parseInt(ls(selKey),10); if(!isNaN(sv))selId=sv}
+    if(!clipById(selId))selId=list.length?list[0].id:null;
+    list.forEach(function(c){
+      var b=document.createElement('button'),im=document.createElement('img'),k=document.createElement('span'),n=document.createElement('span');
+      b.setAttribute('data-id',c.id); im.alt=''; im.loading='lazy'; im.src='/remote/clip/'+c.id+'.jpg?w=240';
+      k.className='k'; k.textContent=c.kind==='video'?'VIDEO':'PHOTO'; n.className='n'; n.textContent=c.name;
+      b.appendChild(im); b.appendChild(k); b.appendChild(n);
+      b.onclick=function(){selectClip(c.id)};
+      box.appendChild(b);
+    });
+    showSel(); markNow();
+  }
+  function selectClip(id){selId=id;ls(selKey,String(id));showSel()}
+  function showSel(){
+    var c=clipById(selId), im=$('mimg');
+    Array.prototype.forEach.call($('shelf').children,function(b){b.classList.toggle('sel',parseInt(b.getAttribute('data-id'),10)===selId)});
+    $('mempty').classList.toggle('hide',!!c); im.classList.toggle('hide',!c); $('mtag').classList.toggle('hide',!c);
+    if(!c){$('mname').textContent='';syncGo();return}
+    $('mtag').textContent=(c.kind==='video'?'VIDEO':'PHOTO')+'  \u00B7  '+c.name; $('mname').textContent=c.name;
+    var src='/remote/clip/'+c.id+'.jpg?w=1280'; if(im.getAttribute('data-src')!==src){im.setAttribute('data-src',src);im.src=src}
+    var sel=document.querySelector('#shelf button.sel'); if(sel&&sel.scrollIntoView){try{sel.scrollIntoView({block:'nearest',inline:'nearest'})}catch(e){}}
+    syncGo();
+  }
+  function markNow(){
+    var now=vs&&vs.active?vs.clipId:null;
+    Array.prototype.forEach.call($('shelf').children,function(b){b.classList.toggle('now',now!==null&&parseInt(b.getAttribute('data-id'),10)===now)});
+  }
+  function syncGo(){
+    var c=clipById(selId),b=$('mgo'); if(!c){b.disabled=true;b.textContent='Show on Output';return}
+    var active=vs&&vs.active&&vs.clipId===c.id;
+    if(c.kind==='video'){ b.textContent=active?(vs.status==='paused'?'Paused (use the bar)':'Playing now'):'\u25B6 Play'; b.disabled=!!active }
+    else { b.textContent='Show on Output'; b.disabled=false }
+  }
+  $('mgo').onclick=function(){
+    var c=clipById(selId); if(!c)return;
+    call('play',{id:c.id},c.kind==='video'?'Playing.':'Photo is up.').then(function(){pollVideo()});
+  };
 
   /* ---- picture (only while the Stream tab is showing) ---- */
   var busy=false;
@@ -244,25 +367,28 @@ function create(env) { // env: { log, snapshot(): Promise<dataUrl|null>, call(op
     var r=$('vRef').value.trim(); if(!r){$('vRef').focus();return}
     $('vGo').disabled=true; call('verse',{ref:r,trans:$('vTr').value},'Verse is up.').then(function(){$('vGo').disabled=false});
   };
-  $('vStop').onclick=function(){call('stopvideo',null,'Stopped.').then(loadState)};
 
   /* ---- tabs ---- */
   function setTab(t){
     tab=t; ls(TAB_KEY,t);
-    $('streamview').classList.toggle('hide',t!=='stream'); $('camview').classList.toggle('hide',t!=='cam');
-    $('tStream').classList.toggle('cur',t==='stream'); $('tCam').classList.toggle('cur',t==='cam');
+    $('streamview').classList.toggle('hide',t!=='stream'); $('mediaview').classList.toggle('hide',t!=='media'); $('camview').classList.toggle('hide',t!=='cam');
+    $('tStream').classList.toggle('cur',t==='stream'); $('tMedia').classList.toggle('cur',t==='media'); $('tCam').classList.toggle('cur',t==='cam');
     if(t==='cam'&&!$('cam').getAttribute('src'))$('cam').setAttribute('src','/cam/');
     if(t==='stream'){loadState();tick()}
+    if(t==='media'){loadState()}
+    pollVideo();
   }
   $('tStream').onclick=function(){setTab('stream')};
+  $('tMedia').onclick=function(){setTab('media')};
   $('tCam').onclick=function(){setTab('cam')};
 
   function start(){
     $('lock').classList.add('hide'); $('app').classList.remove('hide');
-    setTab(ls(TAB_KEY)==='cam'?'cam':'stream');
+    var tt=ls(TAB_KEY); setTab(tt==='cam'?'cam':tt==='media'?'media':'stream');
   }
-  setInterval(tick,2000); setInterval(function(){if(tab==='stream'&&!document.hidden&&!$('app').classList.contains('hide'))loadState()},15000);
-  document.addEventListener('visibilitychange',function(){if(!document.hidden&&tab==='stream'){loadState();tick()}});
+  setInterval(tick,2000); setInterval(function(){if((tab==='stream'||tab==='media')&&!document.hidden&&!$('app').classList.contains('hide'))loadState()},15000);
+  setInterval(pollVideo,1000); setInterval(renderBar,250);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden){if(tab==='stream'||tab==='media')loadState();if(tab==='stream')tick();pollVideo()}});
 
   var qr=/^#p=(\\d{4})$/.exec(location.hash||'');
   if(qr){ls(PIN_KEY,qr[1]);try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}
@@ -327,6 +453,19 @@ function create(env) { // env: { log, snapshot(): Promise<dataUrl|null>, call(op
         return;
       }
       if (req.method === 'GET' && url === '/remote/state') { json(res, 200, await env.call('state', {})); return; }
+      if (req.method === 'GET' && url === '/remote/video') { json(res, 200, await env.call('video.state', {})); return; } // the playback service's snapshot: what is playing, where
+      { // a picture of one video or photo on the shelf (a still for a video), for the Media tab
+        const m = /^\/remote\/clip\/(\d{1,9})\.jpg$/.exec(url);
+        if (req.method === 'GET' && m) {
+          const w = Math.max(80, Math.min(1600, parseInt((/[?&]w=(\d{2,4})/.exec(full) || [])[1], 10) || 640));
+          const r = await env.call('clipimage', { id: Number(m[1]), w });
+          const d = /^data:image\/jpeg;base64,(.+)$/.exec((r && r.data) || '');
+          if (!d) { res.writeHead(404); res.end(); return; }
+          res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=600' });
+          res.end(Buffer.from(d[1], 'base64'));
+          return;
+        }
+      }
       if (req.method === 'POST' && url === '/remote/do') {
         let o = {};
         try { o = JSON.parse(await readBody(req, 4000)); } catch (e) { /* ignore */ }

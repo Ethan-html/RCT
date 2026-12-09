@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Redcast</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob: redcast-media:; img-src 'self' data: blob: redcast-media: redcast-lt:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob: redcast-media:; img-src 'self' data: blob: redcast-media: redcast-lt:">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -101,7 +101,7 @@
     <div class="dockpane" id="paneMedia" hidden>
       <div class="content">
         <div class="bcol">
-          <div class="bhead"><span>Videos and photos</span><button id="btnClipAdd" class="small primary">Add files...</button></div>
+          <div class="bhead"><span>Videos and photos</span><span class="hr"><button id="btnFolderNew" class="small" title="Make a folder in the media folder">New folder</button><button id="btnClipAdd" class="small primary">Add files...</button></span></div>
           <div id="clipList" class="scroll cliptiles"></div>
           <div class="folderline"><span id="mediaFolderNow">No media folder chosen yet.</span><button id="btnMediaFolderGo" class="link">Choose a folder in Settings</button></div>
           <input type="file" id="clipFile" accept="video/*,image/*" multiple hidden>
@@ -315,6 +315,10 @@
         <div class="row"><button id="btnMediaChoose" class="primary">Choose folder...</button><button id="btnMediaOpen">Open the folder</button><button id="btnMediaRescan">Check for new files</button><button id="btnMediaClear">Stop using this folder</button></div>
         <div class="small" id="mediaCount"></div>
         <div class="small">Folders inside it are searched too. New files appear on the shelf a moment after they are copied in. The folder is remembered when the app restarts.</div>
+      </div>
+      <div class="card">
+        <h3>Slideshow</h3>
+        <label class="switch"><input type="checkbox" id="slideCurHidden" checked><span class="track" aria-hidden="true"></span><span class="swtext"><b>Show the current slide while the slideshow is off the air</b><small>The small picture beside the slide buttons shows the slide you are on, so you can see what will appear. Once the slideshow is on the Output or a screen it shows the next slide again.</small></span></label>
       </div></div></section>
 <section class="spage" data-page="bible" hidden><h2 class="ptitle">Bible translations</h2><div class="cards one"><div class="card">
   <p class="notice"><b>Check before you use them.</b> Translations are downloaded from the public GitHub repository <b>Zowesoft/bible-database</b>, not from Redcast, and are not shipped with it. Most modern translations are copyrighted: make sure you are allowed to use each one, and stay inside the publisher's quoting limits, before it goes on a stream. (The EHV, for example, allows up to 1,000 verses without written permission.)</p>

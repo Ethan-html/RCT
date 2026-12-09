@@ -158,7 +158,7 @@ pre { max-height: 180px; overflow: auto; background: #08090b; padding: 8px; font
 .vsform input[type=color] { width: 100%; height: 40px; padding: 2px 4px; background: #0f0f0f; border: 1px solid var(--line2); border-radius: 8px; cursor: pointer; }
 .vsform input[type=range], #cSeek { width: 100%; accent-color: var(--accent); }
 .content { height: 100%; display: grid; grid-template-columns: 1.7fr 1.1fr 1.1fr; gap: 12px; }
-.cliptiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 10px; align-content: start; }
+.cliptiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-rows: max-content; gap: 10px; padding: 10px; align-content: start; }
 .clip { position: relative; background: var(--raise); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: pointer; }
 .clip.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .clip img, .clip .ph { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #000; }
@@ -656,14 +656,20 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; text-align: cent
 
 /* Video or photo, clear at a glance */
 .cpic { position: relative; }
-.ctype { position: absolute; left: 6px; bottom: 6px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: .04em; color: #fff; line-height: 1.5; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
-.ctype.video { background: #c8282d; }
-.ctype.photo { background: #2a6fd6; }
-.clip:has(.ctype.video) { border-top: 3px solid #c8282d; }
-.clip:has(.ctype.photo) { border-top: 3px solid #2a6fd6; }
+/* A coloured bar on the tile tells photo (blue) from video (red) at a glance, in place of a text tag. Folders get a grey one. */
+.clip[data-kind="video"] { border-top: 4px solid #c8282d; }
+.clip[data-kind="image"] { border-top: 4px solid #2a6fd6; }
+.clip.folder { border-top: 4px solid #7d8696; }
+.clip .cmeta.bad { color: #ff8a8a; }
+.clip .fpic { display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; background: var(--panel); color: #aab2c0; }
+.clip .fpic svg { width: 44%; max-height: 70%; }
+.clip.folder:hover .fpic { color: #fff; }
+.clip.folder.drop { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.clip.folder.drop .fpic { background: var(--accent-bg, #5a1d22); color: #fff; }
+.clip.dragging { opacity: .45; }
 
 /* Expanded audio panel */
-.audiopane { height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.audiopane { height: 100%; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .audiopane .ahead { display: none; align-items: center; gap: 12px; }
 .audiopane.float .ahead { display: flex; }
 .audiopane.float .aclose2 { display: none; }
@@ -676,22 +682,22 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; text-align: cent
 .audiopane .atop .alabel b { font-size: 16px; }
 .audiopane .atop .lvl.big .lvlbar { height: 24px; }
 .audiopane .arow button { height: 36px; font-size: 15px; font-weight: 700; padding: 0; }
-.audiopane .bigslider { width: 100%; height: 30px; cursor: pointer; }
+.audiopane .bigslider { width: 100%; height: 30px; margin-left: 0; margin-right: 0; cursor: pointer; }
 .audiopane .bigslider::-webkit-slider-thumb { width: 26px; height: 26px; }
 /* bottom: input settings on the left, Also play video on the right */
-.audiopane .abottom { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr); gap: 0; border-top: 1px solid var(--line); padding-top: 8px; min-height: 0; }
+.audiopane .abottom { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 0; border-top: 1px solid var(--line); padding-top: 8px; min-height: 0; }
 .audiopane .asec { min-width: 0; padding: 0 18px; }
-.audiopane .asec:first-child { padding-left: 0; } .audiopane .asec + .asec { border-left: 1px solid var(--line); padding-right: 0; }
+.audiopane .asec:first-child { padding-left: 0; } .audiopane .asec + .asec { border-left: 1px solid var(--line); padding-right: 0; } .audiopane .asec.aplay { padding-right: 18px; }
 .audiopane .asec h4 { margin: 0 0 5px; font-size: 11px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); }
 .audiopane .ainner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
 .audiopane .alabel { display: flex; align-items: baseline; gap: 10px; margin-bottom: 3px; font-size: 12px; color: var(--muted); }
 .audiopane .alabel b { color: var(--text); font-size: 15px; }
 .audiopane .arow { display: grid; grid-template-columns: 44px 1fr 44px; gap: 8px; align-items: center; }
-.audiopane .arow2 { display: flex; gap: 8px; flex-wrap: wrap; }
+.audiopane .arow2 { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .audiopane .arow2 button { height: 34px; }
 .audiopane .lvl.big .lvlbar { height: 24px; }
 .audiopane .lvlscale span:first-child { transform: none; }
-.audiopane .zones { display: grid; grid-template-columns: 66.7% 18.3% 15%; margin-top: 14px; font-size: 10px; font-weight: 700; text-align: center; }
+.audiopane .zones { display: grid; grid-template-columns: 66.7% 18.3% 15%; margin-top: 8px; font-size: 10px; font-weight: 700; text-align: center; }
 .audiopane .zones span { padding: 1px 0; }
 .audiopane .zq { background: rgba(60,180,90,.22); color: #6fdc8c; }
 .audiopane .zg { background: rgba(240,180,41,.25); color: #f0b429; }
@@ -943,3 +949,31 @@ button.tech[data-stage="holding"] {
 .fadeseg button:active, .fadeseg button:focus { transform: none; }
 .fadeseg button { outline: none; }
 .fadeseg button:focus-visible { box-shadow: inset 0 0 0 2px rgba(255,255,255,.5); }
+
+/* ---- Sliding between menus (the class is added by slideIn() in app.js; it plays once and removes itself) ---- */
+@keyframes slideInR { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes slideInL { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+@keyframes slideInU { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
+.slide-r { animation: slideInR .26s cubic-bezier(.22, .8, .3, 1) both; }
+.slide-l { animation: slideInL .26s cubic-bezier(.22, .8, .3, 1) both; }
+.slide-u { animation: slideInU .26s cubic-bezier(.22, .8, .3, 1) both; }
+@media (prefers-reduced-motion: reduce) { .slide-r, .slide-l, .slide-u { animation: none; } }
+
+/* ---- Noise gate section of the Audio panel ---- */
+.audiopane .lvl.big { position: relative; }
+.audiopane .gatemark { display: none; position: absolute; top: -3px; height: 30px; width: 3px; margin-left: -1px; background: #f5c542; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.65); pointer-events: none; z-index: 2; }
+.audiopane.gateon .gatemark { display: block; }
+.audiopane .gatedot { display: none; margin-left: auto; font-style: normal; font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 6px; background: var(--raise); color: var(--muted); }
+.audiopane.gateon .gatedot { display: inline-block; }
+.audiopane .gatedot.on { background: #2f9e5f; color: #fff; }
+.audiopane .agate .small { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.audiopane .agate .small:empty { display: none; }
+.audiopane.gatefail .agate .switch, .audiopane.gatefail .agate .bigslider, .audiopane.gatefail .agate button { opacity: .45; pointer-events: none; }
+.audiopane .agate .alabel button { height: 24px; min-width: 122px; margin-left: auto; padding: 0 10px; font-size: 12px; }
+.audiopane .agate .gatedot { margin-left: 4px; }
+.audiopane .ain .arow2 { margin-top: 10px; gap: 6px; } .audiopane .ain .arow2 button { height: 28px; }
+.audiopane .aplay .alabel { margin-top: 8px !important; }
+.audiopane .aplay .swtext b { font-size: 14px; } .audiopane .aplay .swtext small { font-size: 12px; line-height: 1.3; }
+.audiopane label.switch { padding: 6px 12px; }
+.audiopane .atop .lvl { margin-top: 6px; }
+.audiopane .ain .arow2 button { white-space: nowrap; padding: 0 12px; }

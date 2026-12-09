@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const ALLOWED_EVENTS = ['metrics', 'stream:ended', 'ffmpeg:log', 'tv:state', 'tv:closed', 'rtc:signal', 'media:changed', 'web:frame', 'web:state', 'remote:snap', 'remote:call', 'camshare:want', 'camshare:status', 'recording:repaired', 'bibles:progress', 'web:deck', 'web:slide'];
 
@@ -49,6 +49,10 @@ contextBridge.exposeInMainWorld('api', {
   mediaChoose: () => ipcRenderer.invoke('media:choose'),
   mediaClear: () => ipcRenderer.invoke('media:clear'),
   mediaOpen: () => ipcRenderer.invoke('media:open'),
+  mediaMkdir: (parentRel, name) => ipcRenderer.invoke('media:mkdir', parentRel, name),
+  mediaMove: (rel, toRel) => ipcRenderer.invoke('media:move', rel, toRel),
+  mediaImport: (list) => ipcRenderer.invoke('media:import', list),
+  pathForFile: (f) => { try { return webUtils.getPathForFile(f) || ''; } catch (e) { return ''; } }, // the place a chosen file lives (Electron no longer gives it as file.path)
   ltList: () => ipcRenderer.invoke('lt:list'),
   ltImport: () => ipcRenderer.invoke('lt:import'),
   ltRemove: (id) => ipcRenderer.invoke('lt:remove', id),

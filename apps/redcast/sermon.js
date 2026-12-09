@@ -24,6 +24,7 @@ function create(env) { // env: { ffmpegPath, log }
     const isNew = !(prior && Array.isArray(prior.segments) && Array.isArray(prior.sermon));
     sess = isNew ? { folder, segments: [], sermon: [] } : Object.assign(prior, { folder });
     save();
+    log(isNew ? 'recording this stream into ' + folder : 'carrying on in ' + folder + ' (reconnect or restart)');
     if (isNew) askRedcam(); // the camera may already be on the Sermon scene when the stream starts
   }
   function askRedcam() {
@@ -31,7 +32,7 @@ function create(env) { // env: { ffmpegPath, log }
       const req = http.get(REDCAM_STATE, { timeout: 1500 }, (res) => {
         let b = '';
         res.on('data', (d) => { b += d; if (b.length > 2000) res.destroy(); });
-        res.on('end', () => { try { if (JSON.parse(b).inSermon) event('start'); } catch (e) { /* ignore */ } });
+        res.on('end', () => { try { if (JSON.parse(b).inSermon) { log('the camera is already on the Sermon scene'); event('start'); } } catch (e) { /* ignore */ } });
       });
       req.on('error', () => {}); req.on('timeout', () => req.destroy());
     } catch (e) { /* Redcam is not running */ }
@@ -46,7 +47,7 @@ function create(env) { // env: { ffmpegPath, log }
     if (s && s.start !== null && s.end === null) { s.end = Date.now(); save(); }
   }
   function event(kind) {
-    if (!sess) return; // nothing is recording: nothing to cut
+    if (!sess) { log('Redcam said "' + kind + '" but nothing is being recorded, so it was ignored (a stream with no backup copy cannot be cut)'); return; } // nothing is recording: nothing to cut
     const now = Date.now(), last = sess.sermon[sess.sermon.length - 1];
     if (kind === 'start') {
       if (last && last.end === null) return;                                    // already in the sermon
@@ -85,7 +86,9 @@ function create(env) { // env: { ffmpegPath, log }
       const ends = s.segments.map((g) => g.end).filter((x) => x !== null);
       const streamEnd = ends.length ? Math.max(...ends) : Date.now();
       s.sermon.forEach((i) => { if (i.end === null) i.end = streamEnd; }); // the stream ended while still on the Sermon scene
-      if (!s.sermon.length || !full || !fs.existsSync(full)) { try { fs.unlinkSync(path.join(s.folder, '.sermon-session.json')); } catch (e) { /* ignore */ } return; }
+      if (!s.sermon.length || !full || !fs.existsSync(full)) {
+        log(!s.sermon.length ? 'the camera never went to the Sermon scene while recording, so nothing was cut (is the Sermon scene chosen in Redcam Settings > Camera?)' : 'the full recording was not found, so nothing was cut');
+        try { fs.unlinkSync(path.join(s.folder, '.sermon-session.json')); } catch (e) { /* ignore */ } return; }
       sess = s; // toOffset reads it
       const spans = s.sermon.map((i) => [toOffset(i.start), toOffset(i.end)]).filter(([a, b]) => b - a >= MIN_PART_SEC);
       sess = null;

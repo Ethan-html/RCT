@@ -227,7 +227,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const deck = { key: '', entries: [], state: 'idle', done: 0, last: -1, token: 0 };
 let peekWin = null, webLastImage = null, locateTimer = null;
 const deckTell = () => send('web:deck', { state: deck.state, done: deck.done, total: deck.entries.length });
-const sendSlide = (i) => { if (i < 0) { send('web:slide', null); return; } const n = deck.entries.length; send('web:slide', { index: i, total: n, next: i + 1 < n ? deck.entries[i + 1].thumb : null }); };
+const sendSlide = (i) => { if (i < 0) { send('web:slide', null); return; } const n = deck.entries.length; send('web:slide', { index: i, total: n, cur: deck.entries[i] ? deck.entries[i].thumb : null, next: i + 1 < n ? deck.entries[i + 1].thumb : null }); };
 function printOf(img) { const r = img.resize({ width: slidedeck.FP_W, height: slidedeck.FP_H, quality: 'good' }), sz = r.getSize(); return slidedeck.fingerprintFromBitmap(r.toBitmap(), sz.width, sz.height); }
 const thumbOf = (img) => img.resize({ width: 480, height: 270, quality: 'good' }).toJPEG(72);
 function peekClose() { if (peekWin && !peekWin.isDestroyed()) peekWin.destroy(); peekWin = null; }
@@ -358,31 +358,15 @@ ipcMain.handle('layout:get', () => { const l = readConfig().layout; return ['A',
 ipcMain.handle('layout:set', (e, l) => { if (['A', 'B', 'C'].includes(l)) writeConfig({ layout: l }); return { ok: true }; });
 
 // ---------- Media folder: every photo and video in it shows up on the Videos & Photos shelf ----------
-const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.ogv', '.mkv']);
-const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.avif']);
-const MAX_MEDIA_FILES = 2000;
+const mediafolders = require('./mediafolders.js'); // listing the folder, new folders, moving and copying files in (all kept inside the media folder)
+const { VIDEO_EXT, IMAGE_EXT } = mediafolders;
 const mediaUrl = (rel) => 'redcast-media://files/' + rel.split('/').map(encodeURIComponent).join('/');
 
 function scanMedia() {
-  if (!mediaDir) return { ok: true, dir: '', files: [], exists: false };
-  if (!fs.existsSync(mediaDir)) return { ok: true, dir: mediaDir, files: [], exists: false };
-  const files = [];
-  const walk = (dir, rel, depth) => {
-    let entries = [];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
-    entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
-    for (const en of entries) {
-      if (files.length >= MAX_MEDIA_FILES) return;
-      if (en.name.startsWith('.')) continue;
-      const r = rel ? rel + '/' + en.name : en.name;
-      if (en.isDirectory()) { if (depth < 3) walk(path.join(dir, en.name), r, depth + 1); continue; }
-      const ext = path.extname(en.name).toLowerCase();
-      const kind = VIDEO_EXT.has(ext) ? 'video' : IMAGE_EXT.has(ext) ? 'image' : null;
-      if (kind) files.push({ rel: r, name: path.basename(en.name, ext), kind, url: mediaUrl(r) });
-    }
-  };
-  walk(mediaDir, '', 0);
-  return { ok: true, dir: mediaDir, files, exists: true };
+  if (!mediaDir) return { ok: true, dir: '', files: [], folders: [], exists: false };
+  if (!fs.existsSync(mediaDir)) return { ok: true, dir: mediaDir, files: [], folders: [], exists: false };
+  const r = mediafolders.scan(mediaDir);
+  return { ok: true, dir: mediaDir, files: r.files.map((f) => Object.assign(f, { url: mediaUrl(f.rel) })), folders: r.folders, exists: true };
 }
 function watchMedia() {
   if (mediaWatcher) { try { mediaWatcher.close(); } catch (e) { /* ignore */ } mediaWatcher = null; }
@@ -407,6 +391,16 @@ ipcMain.handle('media:choose', async () => {
 });
 ipcMain.handle('media:clear', () => { setMediaDir(''); return scanMedia(); });
 ipcMain.handle('media:open', () => (mediaDir ? shell.openPath(mediaDir) : ''));
+// Folders, moving and keeping a copy (mediafolders.js refuses anything that leads outside the media folder). Each answer carries the new list, so the shelf updates at once.
+const noMediaFolder = { ok: false, error: 'There is no media folder to put it in (or its drive is not connected). Choose one in Settings.' };
+const withScan = (r) => (r && r.ok ? Object.assign(r, { scan: scanMedia() }) : r);
+ipcMain.handle('media:mkdir', (e, parentRel, name) => (mediaDir && fs.existsSync(mediaDir) ? withScan(mediafolders.makeFolder(mediaDir, String(parentRel || ''), name)) : noMediaFolder));
+ipcMain.handle('media:move', (e, rel, toRel) => (mediaDir && fs.existsSync(mediaDir) ? withScan(mediafolders.moveFile(mediaDir, String(rel || ''), String(toRel || ''))) : noMediaFolder));
+ipcMain.handle('media:import', async (e, list) => {
+  if (!mediaDir || !fs.existsSync(mediaDir)) return noMediaFolder;
+  const r = await mediafolders.importCopy(mediaDir, (Array.isArray(list) ? list : []).slice(0, 200), '');
+  return withScan(r);
+});
 
 // ---------- Lower-third pictures: imported pictures are permanent app assets ----------
 // They live in their own folder inside the app's data folder (never in the media folder), so they stay available
@@ -509,7 +503,10 @@ ipcMain.handle('ffmpeg:check', async () => {
 function buildArgs(o) {
   const fps = o.fps || 30;
   const br = o.bitrate || 6000;
-  const a = ['-hide_banner', '-fflags', 'nobuffer', '-probesize', '2M', '-analyzeduration', '1M', '-i', 'pipe:0'];
+  // Do NOT add '-fflags nobuffer' here. It makes ffmpeg throw away everything it reads while inspecting the incoming
+  // pipe, including the first keyframe, so the picture stays frozen / broken until the browser's NEXT keyframe
+  // (seconds later) while the sound is fine. Tested: frozen start was 3.3 s with a keyframe every 100 frames, 10 s with 300; 0 s without the flag.
+  const a = ['-hide_banner', '-probesize', '2M', '-analyzeduration', '1M', '-i', 'pipe:0'];
   const e = encoderArgs(o.encoder, br, fps);
   a.push(...e.args, '-pix_fmt', e.pix, '-r', String(fps), '-fps_mode', 'cfr');
   a.push('-af', 'aresample=async=1', '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2');
@@ -554,7 +551,10 @@ function parseFfLine(line) {
   }
 }
 
-const sermon = sermonModule.create({ ffmpegPath: () => ffmpegPath(), log: (t) => send('ffmpeg:log', t) });
+const sermon = sermonModule.create({ ffmpegPath: () => ffmpegPath(), log: (t) => {
+  send('ffmpeg:log', t);
+  try { fs.appendFileSync(path.join(logDir, 'sermon.log'), new Date().toISOString() + '  ' + t + '\n'); } catch (e) { /* the log is only a help for finding problems */ } // what the sermon clip did, kept in the logs folder
+} });
 ipcMain.handle('stream:start', (e, o) => {
   if (ff) return { ok: false, error: 'A stream is already running' };
   const exe = ffmpegPath();

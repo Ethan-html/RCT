@@ -178,6 +178,60 @@ with sync_playwright() as p:
         check(pg.locator('.btile.on').count() == 3, f'{w}x{h}: the choice is still there after reloading')
         check(pg.locator('.btile .dl').count() == 1 and pg.locator('.btile.gone input').first.is_disabled(), f'{w}x{h}: only a not-yet-downloaded one has a Download button, and it cannot be switched on yet')
         pg.close()
+
+    # 7. Slideshow: the small picture shows the CURRENT slide while the slideshow is off the air (setting), the NEXT slide when it is on
+    for (w, h) in [(1366, 768), (1920, 1080)]:
+        pg = new(w, h); tag = f'{w}x{h}: '
+        pg.evaluate("localStorage.removeItem('slideCurHidden')"); pg.reload(); pg.wait_for_timeout(1500)
+        pg.evaluate("""(async () => {
+          const mk = async (col) => { const c = document.createElement('canvas'); c.width = 480; c.height = 270; const x = c.getContext('2d'); x.fillStyle = col; x.fillRect(0, 0, 480, 270); const b = await new Promise((r) => c.toBlob(r, 'image/jpeg')); return new Uint8Array(await b.arrayBuffer()); };
+          window.__cur = await mk('#ff0000'); window.__next = await mk('#00ff00');
+          window.__h['web:state']({ url: 'https://docs.google.com/presentation/d/abc123/embed', title: 'Deck' });
+          window.__h['web:deck']({ state: 'ready', done: 5, total: 5 });
+          window.__h['web:slide']({ index: 1, total: 5, cur: window.__cur, next: window.__next });
+        })()""")
+        pg.locator('#dockTabs button', has_text='Web').first.click(); pg.wait_for_timeout(500)
+        box = lambda: pg.evaluate("(() => { const b = document.querySelector('#webSlideBox .nextslide'); return [b.querySelector('.nshead span').textContent, b.querySelector('.nsnum').textContent, b.querySelector('img').src]; })()")
+        cur_url = lambda: pg.evaluate("nextSlide.curUrl"); next_url = lambda: pg.evaluate("nextSlide.url")
+        r = box()
+        check(r[0] == 'Current slide' and r[1] == '2 of 5' and r[2] == cur_url(), tag + 'slideshow loaded but not on air: the small picture shows the CURRENT slide (2 of 5)')
+        pg.click('#webShow'); pg.wait_for_timeout(400); r = box()
+        check(r[0] == 'Next slide' and r[1] == '3 of 5' and r[2] == next_url(), tag + 'once it is on the Output it shows the NEXT slide (3 of 5) like before')
+        pg.click('#webStop'); pg.wait_for_timeout(400); r = box()
+        check(r[0] == 'Current slide' and r[2] == cur_url(), tag + 'taken off the air it goes back to the current slide')
+        pg.evaluate("""(() => { screens.set('t1', mkScreen({ id: 't1', label: 'TV', isMain: false })); const s = screens.get('t1'); s.open = true; s.sent = 'web'; updateWebUI(); })()"""); pg.wait_for_timeout(200)
+        check(box()[0] == 'Next slide', tag + 'a slideshow on an external screen counts as on the air too')
+        pg.evaluate("screens.get('t1').sent = 'black'; updateWebUI()"); pg.wait_for_timeout(100)
+        pg.locator('#dockTabs button', has_text='Web').first.click()
+        pg.evaluate("openSettings('media')"); pg.wait_for_timeout(300)
+        check(pg.locator('#slideCurHidden').is_checked() and 'current slide' in pg.inner_text('.spage[data-page="media"]').lower(), tag + 'Settings > Photos & videos has the switch, on by default')
+        pg.locator('label.switch:has(#slideCurHidden)').click(); pg.wait_for_timeout(200)
+        check(not pg.evaluate("slideCurHidden") and box()[0] == 'Next slide' and box()[2] == next_url(), tag + 'switched off: the small picture keeps showing the next slide even when the slideshow is off the air')
+        pg.reload(); pg.wait_for_timeout(1500)
+        check(pg.evaluate("slideCurHidden") is False, tag + 'the choice is remembered after a restart')
+        pg.close()
+
+    # 8. Web page glide: ready before the first move, and it never jumps when a frame takes long
+    pg = new(1366, 768)
+    pg.evaluate("""(async () => { const c = document.createElement('canvas'); c.width = 640; c.height = 360; const x = c.getContext('2d'); x.fillStyle = '#336699'; x.fillRect(0, 0, 640, 360);
+      const b = await new Promise((r) => c.toBlob(r, 'image/jpeg')); const buf = new Uint8Array(await b.arrayBuffer());
+      window.__h['web:state']({ url: 'https://example.org', title: 'x' }); window.__h['web:frame']({ buf, cw: 1920, ch: 1080 }); })()"""); pg.wait_for_timeout(1500)
+    check(pg.evaluate("webWarm") == 1, 'Web glide: the corner look is prepared out of sight as soon as a page has appeared (before it is ever shown)')
+    r = pg.evaluate("""(() => {
+      const real = performance.now.bind(performance); let t = 1000; performance.now = () => t;
+      const it = { type: 'web', place: 'br', placeAnim: { from: webTarget('full'), last: null, el: 0, ms: WEB_GLIDE_MS } };
+      webStateNow(it); t += 400; const a = webStateNow(it).fw;           // one frame that took 400 ms
+      const el1 = it.placeAnim.el;
+      for (let i = 0; i < 40; i++) { t += 16; webStateNow(it); if (!it.placeAnim) break; }  // then normal frames
+      const done = !it.placeAnim; performance.now = real;
+      return { a, el1, done, full: webTarget('br').fw };
+    })()""")
+    check(r['el1'] <= 50 and r['a'] > 0.9, f'Web glide: a frame that took 400 ms moves the page on by at most 50 ms of the glide (no jump): {r["el1"]:.0f} ms')
+    check(r['done'], 'Web glide: and with normal frames it still arrives and finishes')
+    r2 = pg.evaluate("""(async () => { document.querySelector('#dockTabs button[data-tab=Web]').click(); document.getElementById('webShow').click(); await new Promise((q) => setTimeout(q, 500));
+      setWebPlaceLive('br'); const lb = liveBaseItem(); const t0 = webStateNow(lb).fw; await new Promise((q) => setTimeout(q, 700)); return [t0, webStateNow(lb).fw, lb.place]; })()""")
+    check(r2[0] > 0.9 and abs(r2[1] - 0.38) < 0.01 and r2[2] == 'br', 'Web glide: a real move from full screen to a corner starts at full size and ends at the corner')
+    pg.close()
     b.close()
 
 print('\nALL PASSED' if not failed else '\n%d FAILED' % len(failed))

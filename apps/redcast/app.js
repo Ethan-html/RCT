@@ -58,7 +58,7 @@ document.addEventListener('change', saveSettings);
 document.addEventListener('input', saveSettings);
 
 // Camera & sound settings: changes work right away, but they are only remembered after the Save button on that page.
-const CAM_DEFAULTS = { cam: saved.cam || '', aud: saved.aud === undefined ? '' : saved.aud, gain: 0, delay: 0, vidAudio: saved.vidAudio || 'video', vidSpeakers: false, spk: '', spkVol: 100, capSource: null, capFit: 'fit', cropLock: false, crop: { l: 0, t: 0, r: 0, b: 0 } };
+const CAM_DEFAULTS = { cam: saved.cam || '', aud: saved.aud === undefined ? '' : saved.aud, gain: 0, delay: 0, vidAudio: saved.vidAudio || 'video', vidSpeakers: false, spk: '', spkVol: 100, gate: false, gateDb: -45, capSource: null, capFit: 'fit', cropLock: false, crop: { l: 0, t: 0, r: 0, b: 0 } };
 const camPrefs = Object.assign({}, CAM_DEFAULTS, readStore('camPrefs', {})); // what is saved
 const camDraft = JSON.parse(JSON.stringify(camPrefs));                       // what is on the page now
 const camKeys = Object.keys(CAM_DEFAULTS);
@@ -286,7 +286,8 @@ function ensureMixer() {
   o.master = ctx.createGain(); o.master.connect(o.streamDest);
   o.inGain = ctx.createGain(); o.inGain.gain.value = dbToGain(camDraft.gain); // input volume
   o.clip = ctx.createWaveShaper(); o.clip.curve = softClipCurve();            // a high gain rounds off at the top instead of crackling
-  o.cam = ctx.createGain(); o.inGain.connect(o.clip); o.clip.connect(o.cam);
+  o.cam = ctx.createGain(); o.inGain.connect(o.clip);
+  o.bypass = ctx.createGain(); o.clip.connect(o.bypass); o.bypass.connect(o.cam);            // the normal route; the noise gate route (loadGate) takes over while the gate is on
   o.delay = ctx.createDelay(1.0); o.delay.delayTime.value = (camDraft.delay || 0) / 1000; // audio delay: lines the sound up with a late picture
   o.cam.connect(o.delay); o.delay.connect(o.master);
   o.inTap = mkTap(ctx, o.clip);                                                // what the microphone meter shows (after the gain)
@@ -300,7 +301,96 @@ function ensureMixer() {
   mx = o;
   ctx.resume().catch(() => {});
   applyMute(); applyMonitor();
+  loadGate(o);
   return o;
+}
+// ---------- Noise gate (off unless switched on in the Audio panel) ----------
+// It turns the sound down 30 dB while nobody is speaking (never fully silent) and opens before a word starts, because it looks 6 ms ahead.
+// It runs on the audio thread as a small script, so it cannot stutter when the screen is busy. If the script cannot load, the switch is
+// disabled and the sound is left exactly as it was.
+const GATE_WORKLET = `
+class RedcastGate extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: 'threshold', defaultValue: -45, minValue: -90, maxValue: 0, automationRate: 'k-rate' }]; }
+  constructor() {
+    super();
+    this.look = Math.max(1, Math.round(sampleRate * 0.006));
+    this.buf = [new Float32Array(this.look), new Float32Array(this.look)];
+    this.w = 0; this.env = 0; this.gain = 0.0316; this.open = false; this.hold = 0; this.told = null;
+    this.closed = 0.0316;                                      // closed = 30 dB quieter
+    this.atk = 1 - Math.exp(-1 / (sampleRate * 0.003));        // opens in about 3 ms
+    this.rel = 1 - Math.exp(-1 / (sampleRate * 0.180));        // closes over about 180 ms
+    this.decay = Math.exp(-1 / (sampleRate * 0.040));          // the level follower lets go of a peak after about 40 ms
+    this.holdN = Math.round(sampleRate * 0.25);                // stays open 250 ms after the sound drops
+  }
+  process(inputs, outputs, parameters) {
+    const inp = inputs[0], out = outputs[0];
+    if (!inp || !inp.length || !out || !out.length) return true;
+    const n = inp[0].length, chs = Math.min(inp.length, out.length, 2);
+    const thr = Math.pow(10, parameters.threshold[0] / 20), thrClose = thr * 0.63; // closes 4 dB below where it opens
+    for (let i = 0; i < n; i++) {
+      let pk = 0;
+      for (let c = 0; c < chs; c++) { const a = Math.abs(inp[c][i]); if (a > pk) pk = a; }
+      this.env = pk > this.env ? pk : this.env * this.decay;
+      if (this.env >= thr) { this.open = true; this.hold = this.holdN; }
+      else if (this.open && this.env < thrClose) { if (--this.hold <= 0) this.open = false; }
+      const target = this.open ? 1 : this.closed;
+      this.gain += (target - this.gain) * (target > this.gain ? this.atk : this.rel);
+      for (let c = 0; c < chs; c++) { const b = this.buf[c], d = b[this.w]; b[this.w] = inp[c][i]; out[c][i] = d * this.gain; }
+      this.w = (this.w + 1) % this.look;
+    }
+    for (let c = 2; c < Math.min(inp.length, out.length); c++) out[c].set(inp[c]);
+    if (this.told !== this.open) { this.told = this.open; this.port.postMessage({ open: this.open }); }
+    return true;
+  }
+}
+registerProcessor('redcast-gate', RedcastGate);
+`;
+async function loadGate(o) {
+  try {
+    await o.ctx.audioWorklet.addModule('data:application/javascript;base64,' + btoa(GATE_WORKLET));
+    o.gate = new AudioWorkletNode(o.ctx, 'redcast-gate');
+    o.gateOut = o.ctx.createGain(); o.gateOut.gain.value = 0;
+    o.clip.connect(o.gate); o.gate.connect(o.gateOut); o.gateOut.connect(o.cam);
+    o.gate.port.onmessage = (e) => { o.gateOpen = !!(e.data && e.data.open); syncGateUi(); };
+  } catch (e) {
+    o.gateFailed = true;
+    log('Audio: the noise gate could not start (' + (e && e.message ? e.message : e) + '). The sound is not affected.');
+  }
+  applyGate(); syncGateUi();
+}
+function applyGate() { // gate switched on or off, or the threshold changed: a short crossfade so there is no click
+  if (!mx || !mx.gate) return;
+  const t = mx.ctx.currentTime, on = !!camDraft.gate;
+  mx.gate.parameters.get('threshold').setTargetAtTime(camDraft.gateDb, t, 0.01);
+  mx.bypass.gain.setTargetAtTime(on ? 0 : 1, t, 0.015);
+  mx.gateOut.gain.setTargetAtTime(on ? 1 : 0, t, 0.015);
+}
+function syncGateUi() {
+  if (!audioPane) return;
+  const db = camDraft.gateDb, failed = !!(mx && mx.gateFailed);
+  audioPane.classList.toggle('gateon', !!camDraft.gate && !failed);
+  audioPane.classList.toggle('gatefail', failed);
+  $('aGate').checked = !!camDraft.gate; $('aGate').disabled = failed;
+  $('aGateDb').value = db; $('aGateVal').textContent = db + ' dB';
+  $('aGateMark').style.left = ((db + 60) / 60 * 100) + '%';
+  $('aGateDot').classList.toggle('on', !!(mx && mx.gateOpen));
+  $('aGateNote').textContent = failed ? 'The noise gate cannot start on this computer. The sound is not affected.' : '';
+}
+function setGateDb(db) { camDraft.gateDb = Math.max(-60, Math.min(-20, Math.round(db))); applyGate(); commitCamKey('gateDb'); syncGateUi(); }
+let gateLearning = null;
+function learnGate() { // stay quiet for 4 seconds: the threshold goes just above the loudest the room gets
+  if (gateLearning || !mx) { if (!mx) $('aGateNote').textContent = 'No sound is coming in yet. Is the camera running?'; return; }
+  const btn = $('aGateLearn'), label = btn.textContent, t0 = performance.now(); let peak = -120;
+  btn.disabled = true; $('aGateNote').textContent = '';
+  gateLearning = setInterval(() => {
+    const [l, r] = tapPeaks(mx.inTap); peak = Math.max(peak, l, r);
+    btn.textContent = 'Listening... ' + Math.max(0, Math.ceil((4000 - (performance.now() - t0)) / 1000));
+    if (performance.now() - t0 < 4000) return;
+    clearInterval(gateLearning); gateLearning = null; btn.disabled = false; btn.textContent = label;
+    if (peak < -85) { $('aGateNote').textContent = 'No sound came in, so nothing was changed. Is the microphone connected?'; return; }
+    setGateDb(peak + 6);
+    $('aGateNote').textContent = 'Set to ' + camDraft.gateDb + ' dB, just above the room sound (' + Math.round(peak) + ' dB).';
+  }, 100);
 }
 function connectCamAudio() {
   const m = ensureMixer();
@@ -332,7 +422,7 @@ function buildAudioPane() {
     <div class="ahead"><b>Audio</b><span class="small">Microphone and camera sound</span><button type="button" id="aClose">Close</button></div>
     <section class="atop">
       <div class="alabel"><span>Microphone level</span><b id="aDb">-</b><i id="aClip" class="clipdot" title="Lights up if the sound is clipping">CLIP</i><button type="button" id="aClose2" class="aclose2" title="Close the audio panel (Esc)">Close</button></div>
-      <div class="lvl big"><div class="lvlbar" id="aBar"><i id="aBarPk"></i></div>
+      <div class="lvl big"><div class="lvlbar" id="aBar"><i id="aBarPk"></i></div><span class="gatemark" id="aGateMark" title="The noise gate opens above this line"></span>
         <div class="lvlscale"><span style="left:0%">-60</span><span style="left:33.3%">-40</span><span style="left:66.7%">-20</span><span style="left:85%">-9</span><span style="right:0">0 dB</span></div></div>
       <div class="zones"><span class="zq">Quiet</span><span class="zg" title="Good for speaking">Good for speaking</span><span class="zl">Loud</span></div>
     </section>
@@ -359,6 +449,13 @@ function buildAudioPane() {
         <div class="alabel" style="margin-top:12px"><span>Speaker volume</span><b id="aSpkVal">100%</b></div>
         <input type="range" id="aSpkVol" class="bigslider" min="0" max="100" step="5" value="100">
       </section>
+      <section class="asec agate">
+        <h4>Noise gate</h4>
+        <label class="switch" title="Turns the sound down while nobody is speaking, and back up the moment someone does. It applies to the stream and the recording."><input type="checkbox" id="aGate"><span class="track" aria-hidden="true"></span><span class="swtext"><b>Quiet the room between words</b></span></label>
+        <div class="alabel" style="margin-top:6px"><span>Opens above</span><b id="aGateVal">-45 dB</b><i id="aGateDot" class="gatedot" title="Lit while the gate is open and sound is getting through">OPEN</i><button type="button" id="aGateLearn" title="Stay quiet for 4 seconds and the gate sets itself just above the room sound">Set from the room</button></div>
+        <input type="range" id="aGateDb" class="bigslider" min="-60" max="-20" step="1" value="-45">
+        <p class="small" id="aGateNote"></p>
+      </section>
     </div>`;
   $('dockPanel').appendChild(el);
   audioPane = el;
@@ -371,6 +468,9 @@ function buildAudioPane() {
   $('aDelay').oninput = () => delay(Number($('aDelay').value));
   $('aDelayDn').onclick = () => delay((camDraft.delay || 0) - 10); $('aDelayUp').onclick = () => delay((camDraft.delay || 0) + 10);
   $('aSpk').onchange = () => { camDraft.vidSpeakers = $('aSpk').checked; audioPane.classList.toggle('spkoff', !camDraft.vidSpeakers); applyMonitor(); commitCamKey('vidSpeakers'); };
+  $('aGate').onchange = () => { camDraft.gate = $('aGate').checked; applyGate(); commitCamKey('gate'); syncGateUi(); };
+  $('aGateDb').oninput = () => setGateDb(Number($('aGateDb').value));
+  $('aGateLearn').onclick = learnGate;
   $('aSpkVol').oninput = () => { camDraft.spkVol = Number($('aSpkVol').value); $('aSpkVal').textContent = camDraft.spkVol + '%'; applyMonitor(); commitCamKey('spkVol'); };
   $('aClose').onclick = closeAudioPanel; $('aClose2').onclick = closeAudioPanel;
 }
@@ -381,6 +481,7 @@ function syncAudioPanel() {
   $('aDelay').value = d; $('aDelayVal').textContent = d + ' ms';
   $('aSpk').checked = !!camDraft.vidSpeakers; $('aSpkVol').value = camDraft.spkVol; $('aSpkVal').textContent = camDraft.spkVol + '%';
   audioPane.classList.toggle('spkoff', !camDraft.vidSpeakers);
+  syncGateUi();
 }
 function paintAudioPanel() {
   paintBar($('aBar'), $('aBarPk'), lv.inL, lv.inPk);
@@ -932,26 +1033,48 @@ $('btnVerseSave').onclick = () => {
 };
 
 // ---------- bottom dock: Bible, Videos & Photos, Lower Thirds, TV, Bible Look ----------
+// A short slide when a menu or page appears. dir: 1 = comes in from the right (moving on), -1 = from the left (going back), 0 = up from the bottom.
+// Only real changes slide, never the first page at start-up. Reduced-motion computers get no slide.
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const SLIDE_CLASSES = ['slide-r', 'slide-l', 'slide-u'];
+function slideIn(el, dir) {
+  if (!el || reduceMotion.matches) return;
+  el.classList.remove(...SLIDE_CLASSES);
+  void el.offsetWidth; // so it starts again if the last slide was still running
+  el.classList.add(dir > 0 ? 'slide-r' : dir < 0 ? 'slide-l' : 'slide-u');
+}
+['animationend', 'animationcancel'].forEach((ev) => document.addEventListener(ev, (e) => { if (/^slideIn/.test(e.animationName)) e.target.classList.remove(...SLIDE_CLASSES); }));
+const slideDir = (order, from, to) => (order.indexOf(to) >= order.indexOf(from) ? 1 : -1);
+
 let dockTab = '';
+const DOCK_ORDER = ['Bible', 'Media', 'Lower', 'Web'];
 function setDock(tab) {
+  const prevTab = dockTab;
   dockTab = tab;
   ['Bible', 'Media', 'Lower', 'Web'].forEach((t) => { $('pane' + t).hidden = dockTab !== t; });
   const ap = document.getElementById('paneAudio'); if (ap && tab !== 'Audio') ap.hidden = true;
   document.querySelectorAll('#dockTabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === dockTab));
   if (dockTab === 'Lower') $('msgA').focus();
+  if (tab === 'Audio' && prevTab !== 'Audio') slideIn(document.getElementById('paneAudio'), 0);                  // the audio panel comes up from the bottom
+  else if (tab && DOCK_ORDER.includes(tab) && prevTab && prevTab !== 'Audio' && tab !== prevTab) slideIn($('pane' + tab), slideDir(DOCK_ORDER, prevTab, tab));
 }
 // Views: Show (the service screen), TV, Looks. Keys only act in Show, like the real thing on Sunday.
 let view = 'Show';
+const VIEW_ORDER = ['Show', 'TV', 'Settings'];
+let lastViewChange = 0;
 function setView(v) {
+  const prevView = view;
   view = v;
   ['Show', 'TV', 'Settings'].forEach((n) => { $('view' + n).hidden = v !== n; });
   document.querySelectorAll('#viewTabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   if (v === 'Show') fitAll();
   if (v === 'TV') { refreshScreens(); updateMediaUI(); try { fitTv(); } catch (e) { /* start-up */ } }
   if (v === 'Settings') showPage(settingsPage);
+  if (v !== prevView) { lastViewChange = performance.now(); slideIn($('view' + v), slideDir(VIEW_ORDER, prevView, v)); }
 }
 let settingsPage = 'cards';
 function showPage(p) {
+  const prevPage = settingsPage;
   settingsPage = p;
   document.querySelectorAll('.spage').forEach((s) => { s.hidden = s.dataset.page !== p; });
   document.querySelectorAll('.settingsnav button').forEach((b) => b.classList.toggle('on', b.dataset.page === p));
@@ -960,6 +1083,11 @@ function showPage(p) {
   if (p === 'screens') renderScreenManager();
   if (p === 'qr') loadQrFields();
   if (p === 'bible') renderBibleSettings();
+  if (p !== prevPage && performance.now() - lastViewChange > 80) { // the page slides only when you move between pages, not together with the whole Settings screen
+    const order = Array.from(document.querySelectorAll('.settingsnav button')).map((b) => b.dataset.page);
+    const el = document.querySelector('.spage[data-page="' + p + '"]');
+    slideIn(el, slideDir(order, prevPage, p));
+  }
 }
 function openSettings(p) { setView('Settings'); showPage(p || settingsPage); }
 document.querySelectorAll('.settingsnav button').forEach((b) => { b.onclick = () => showPage(b.dataset.page); });
@@ -994,11 +1122,18 @@ function fitAll() {
   const vs = $('viewShow');
   vs.style.gridTemplateColumns = '';
   if (layout === 'B') { // the Output as big as the window allows, with a slim bar of buttons under it
-    const barH = ($('rail').scrollHeight || 60) + 2;
-    let bh = Math.max(120, Math.floor(mh - STRIP - barH)), bw = Math.floor(bh * 16 / 9);
-    if (bw > mw) { bw = mw; bh = Math.round(bw * 9 / 16); }
-    st.style.gridTemplateColumns = `${bw}px`; st.style.justifyContent = 'center'; st.style.height = '';
-    [previewCanvas, liveCanvas].forEach((c) => { c.style.width = bw + 'px'; c.style.height = bh + 'px'; });
+    // The bar's height depends on its width, and its width depends on the picture. Coming from another layout it is still squeezed into the old
+    // narrow column (500+ px tall) on the first look, which left the picture a third of the size it should be. So measure again until it settles.
+    let barH = 62;
+    for (let i = 0; i < 4; i++) {
+      let bh = Math.max(120, Math.floor(mh - STRIP - barH)), bw = Math.floor(bh * 16 / 9);
+      if (bw > mw) { bw = mw; bh = Math.round(bw * 9 / 16); }
+      st.style.gridTemplateColumns = `${bw}px`; st.style.justifyContent = 'center'; st.style.height = '';
+      [previewCanvas, liveCanvas].forEach((c) => { c.style.width = bw + 'px'; c.style.height = bh + 'px'; });
+      const now = ($('rail').scrollHeight || 60) + 2;
+      if (Math.abs(now - barH) < 2) break;
+      barH = now;
+    }
     return;
   }
   if (layout === 'C') { // Preview over Output on the left, SEND between them, the tabs on the right
@@ -1119,14 +1254,28 @@ $('btnTech').onclick = () => {
   });
   const CARDS = ['welcome', 'thanks', 'countdown', 'service', 'follow', 'give'];
   const say = (t) => ({ ok: false, error: t });
+  const remoteImgCache = new Map(); // clip pictures already made for the phone
   const OPS = {
     state: () => ({
       ok: true, tech: !!techActive, viewers: viewerCount, minutes: Number($('cardMinutes').value) || 5,
       service: !$('qcService').hidden, give: !$('qcGive').hidden,
       translations: visibleBibleIds().map((id) => ({ id: id.toLowerCase(), label: id })),
       clips: clips.filter((c) => c.ready && !c.bad).map((c) => ({ id: c.id, name: c.name, kind: c.kind })),
-      video: playback.state(), // what is playing, for the remote page to show later
+      video: playback.state(), // what is playing (the phone's video bar also asks for this alone, once a second, through video.state)
     }),
+    // A picture of one clip for the phone's Media tab (a photo, or a still from a video), scaled to fit w pixels wide, same shape as the original.
+    clipimage: (a) => {
+      const c = clipById(Number(a.id)), w = Math.max(80, Math.min(1600, Number(a.w) || 640)), key = c ? c.id + ':' + w : '';
+      if (!c || !c.thumb) return { ok: false };
+      if (remoteImgCache.has(key)) return { ok: true, data: remoteImgCache.get(key) };
+      const im = c.thumb, iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+      if (!iw || !ih) return { ok: false };
+      const k = Math.min(1, w / iw), cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(iw * k)); cv.height = Math.max(1, Math.round(ih * k));
+      const x = cv.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(im, 0, 0, cv.width, cv.height);
+      const data = cv.toDataURL('image/jpeg', 0.82);
+      if (remoteImgCache.size > 80) remoteImgCache.delete(remoteImgCache.keys().next().value);
+      remoteImgCache.set(key, data); return { ok: true, data };
+    },
     clear: () => { $('btnClear').click(); return { ok: true }; },
     tech: () => { $('btnTech').click(); return { ok: true, tech: !!techActive }; },
     card: (a) => {
@@ -1170,7 +1319,7 @@ $('btnTech').onclick = () => {
     },
     stopvideo: () => { stopPlayback(); return { ok: true }; },
   };
-  ['video.state', 'video.play', 'video.pause', 'video.resume', 'video.toggle', 'video.stop', 'video.restart', 'video.next', 'video.seek', 'video.loop'].forEach((op) => { OPS[op] = (a) => playback.call(op, a); }); // the playback service by name (the phone page does not use them yet); playback exists by the time one is called
+  ['video.state', 'video.play', 'video.pause', 'video.resume', 'video.toggle', 'video.stop', 'video.restart', 'video.next', 'video.seek', 'video.loop'].forEach((op) => { OPS[op] = (a) => playback.call(op, a); }); // the playback service by name (the phone's video bar uses them); playback exists by the time one is called
   window.api.on('remote:call', async (m) => {
     let out;
     try { out = OPS[m.op] ? await OPS[m.op](m.args || {}) : say('Unknown button.'); }
@@ -1281,6 +1430,14 @@ function saveScene() { /* the app always starts clean: plain camera, nothing on 
 // ---------- status lights ----------
 
 function setPill(id, cls, text) { const el = $(id); el.className = 'pill ' + cls; el.querySelector('span').textContent = text; }
+// ffmpeg's "speed" is an average since it started, so any small start-up delay keeps it under 0.95 for many seconds (about 20x the delay).
+// That is not a real problem, so for the first 30 seconds after each (re)start only "ffmpeg stopped" counts as trouble.
+let sendStartedAt = 0;
+const STARTUP_GRACE_MS = 30000;
+function streamHealthy(ff) {
+  if (!ff || !ff.running) return false;
+  return ff.speed > 0.95 || (sendStartedAt > 0 && Date.now() - sendStartedAt < STARTUP_GRACE_MS);
+}
 // One line of red text in the top bar while on air, like XSplit's title bar: what it is doing, where to, how long, and how healthy it is.
 function updateLiveStats() {
   const box = $('liveStats');
@@ -1289,7 +1446,7 @@ function updateLiveStats() {
   const rec = currentDest === 'record', test = currentDest === 'file';
   const where = currentDest === 'youtube' ? 'YouTube' + (ytState.channel ? ' - ' + ytState.channel : '') : currentDest === 'rtmp' ? 'Custom stream address' : '';
   const what = rec ? 'Recording' : test ? 'Test recording' : 'On Air';
-  const healthy = ff.running && ff.speed > 0.95;
+  const healthy = streamHealthy(ff);
   const head = `${healthy ? what : (rec ? 'Recording trouble' : 'Stream trouble')}${where ? ' - ' + where : ''}`;
   // What an operator needs while live: the state, how long, and how many are watching. The numbers appear on their own only when something is wrong.
   const simple = [head, fmtTime((Date.now() - streamStart) / 1000)];
@@ -1317,7 +1474,7 @@ function updatePills() {
   { const n = [...screens.values()].filter((s) => s.open).length; setPill('pTv', n ? 'ok' : '', n ? `External: ${n} on` : 'External off'); }
   if (streaming) {
     const ff = latestMetrics.ff || {};
-    const healthy = ff.running && ff.speed > 0.95;
+    const healthy = streamHealthy(ff);
     const rec = currentDest === 'record';
     setPill('pStream', healthy ? 'onair' : 'warn', healthy ? (rec ? 'REC ' : 'LIVE ') + fmtTime((Date.now() - streamStart) / 1000) : rec ? 'Recording trouble' : 'Stream trouble');
   } else setPill('pStream', '', recordOnly() ? 'Not recording' : 'Off air');
@@ -1794,6 +1951,10 @@ const players = [mkPlayer(), mkPlayer()]; // the second one preloads the next vi
 let curP = 0;
 const curPlayer = () => players[curP];
 const clips = [];
+let mediaState = { dir: '', exists: false, count: 0, folders: [] };
+let mediaPath = ''; // the folder the shelf is showing: '' is the main media folder, otherwise 'Sunday school' or 'Easter/Kids'
+let dragClipId = null; // the tile being dragged onto a folder
+const dirOf = (rel) => { const i = String(rel).lastIndexOf('/'); return i < 0 ? '' : rel.slice(0, i); };
 let clipSeq = 1, qSeq = 1, qi = -1, selClipId = null;
 const queue = [];
 const pb = { clip: null, target: saved.target || 'stream', started: false }; // started: a video was started with Play and has not been stopped or finished
@@ -2006,10 +2167,14 @@ function clipTile(c, ext) { // ext = the smaller pick-list on the External page 
   const t = document.createElement('div');
   t.className = 'clip' + (c.id === selClipId ? ' sel' : '');
   t.dataset.id = c.id;
-  const badge = c.kind === 'video' ? `<span class="ctype video">&#9654; VIDEO${c.ready && !c.bad && c.dur ? ' ' + fmtMs(c.dur) : ''}</span>` : '<span class="ctype photo">&#9635; PHOTO</span>'; // told apart at a glance
-  const pic = `<div class="cpic">${c.thumb ? `<img src="${c.thumb.src}" alt="">` : '<div class="ph">Loading...</div>'}${badge}</div>`;
-  const meta = c.bad ? 'Could not open' : c.ready ? `Ready${c.kind === 'video' ? ' - ' + fmtMs(c.dur) : ' - photo'}` : 'Loading...';
-  t.innerHTML = `${pic}<div class="cname" title="${esc(c.name)}">${esc(c.name)}</div><div class="cmeta ${c.ready && !c.bad ? 'ok' : ''}">${c.ready && !c.bad ? '&#10003; ' : ''}${meta}</div>${!ext && c.kind === 'video' ? '<button class="cq">+ Queue</button>' : ''}${!ext && !c.fromFolder ? '<i title="Remove">x</i>' : ''}<span class="onscr">On screen</span>`;
+  t.dataset.kind = c.kind; // the coloured bar along the top: photo = blue, video = red (it replaces the old VIDEO / PHOTO text tags)
+  const pic = `<div class="cpic">${c.thumb ? `<img src="${c.thumb.src}" alt="">` : '<div class="ph">Loading...</div>'}</div>`;
+  t.innerHTML = `${pic}<div class="cname" title="${esc(c.name)}">${esc(c.name)}</div>${c.bad ? '<div class="cmeta bad">Could not open</div>' : ''}${!ext && c.kind === 'video' ? '<button class="cq">+ Queue</button>' : ''}${!ext && !c.fromFolder ? '<i title="Remove">x</i>' : ''}<span class="onscr">On screen</span>`;
+  if (!ext && c.fromFolder) { // drag it onto a folder to file it there
+    t.draggable = true;
+    t.ondragstart = (e) => { dragClipId = c.id; t.classList.add('dragging'); try { e.dataTransfer.setData('text/plain', c.name); e.dataTransfer.effectAllowed = 'move'; } catch (x) { /* ignore */ } };
+    t.ondragend = () => { dragClipId = null; t.classList.remove('dragging'); document.querySelectorAll('.clip.folder.drop').forEach((f) => f.classList.remove('drop')); };
+  }
   t.onclick = (e) => {
     if (!ext && e.target.tagName === 'I') { removeClip(c.id); return; }
     if (!ext && e.target.classList.contains('cq')) { addToQueue(c.id); return; }
@@ -2017,18 +2182,55 @@ function clipTile(c, ext) { // ext = the smaller pick-list on the External page 
   };
   return t;
 }
-function renderClips() {
+const FOLDER_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4.1c.5 0 1 .2 1.3.6L12.3 6H18.5A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>';
+const BACK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>';
+const folderPath = (rel) => rel.split('/').join(' / ');
+function folderTile(f, ext, up) { // a folder on the shelf (or, with up, the Back tile). Drop a photo or video on it to move it in (or out, for Back).
+  const t = document.createElement('div');
+  t.className = 'clip folder' + (up ? ' up' : '');
+  t.dataset.folder = up ? '..' : f.rel;
+  const label = up ? 'Back' : f.name;
+  t.innerHTML = `<div class="fpic">${up ? BACK_ICON : FOLDER_ICON}</div><div class="cname" title="${esc(up ? 'Back to ' + (dirOf(mediaPath) || 'the main folder') : f.rel)}">${esc(label)}</div>`;
+  t.onclick = () => openMediaFolder(up ? dirOf(mediaPath) : f.rel);
+  if (!ext) {
+    const target = up ? dirOf(mediaPath) : f.rel;
+    t.ondragover = (e) => { if (dragClipId == null) return; e.preventDefault(); t.classList.add('drop'); try { e.dataTransfer.dropEffect = 'move'; } catch (x) { /* ignore */ } };
+    t.ondragleave = () => t.classList.remove('drop');
+    t.ondrop = (e) => { e.preventDefault(); t.classList.remove('drop'); dropOnFolder(target); };
+  }
+  return t;
+}
+function renderClips(resetScroll) {
   const empty = '<div class="msg" style="grid-column:1/-1">Choose a media folder in Settings and its photos and videos appear here by themselves. Or press Add files for one-off files (they stay until the app closes).</div>';
+  const subs = mediaState.exists ? mediaState.folders.filter((f) => f.parent === mediaPath) : [];
+  const here = clips.filter((c) => (c.fromFolder ? dirOf(c.rel) === mediaPath : mediaPath === '')); // files added by hand (just for now) show in the main folder
   [['clipList', false], ['tvClipList', true]].forEach(([id, ext]) => {
     const box = $(id);
     if (!box) return;
-    const keep = box.scrollTop;
+    const keep = resetScroll ? 0 : box.scrollTop;
     box.innerHTML = '';
-    if (!clips.length) { box.innerHTML = empty; return; }
-    clips.forEach((c) => box.appendChild(clipTile(c, ext)));
+    if (!clips.length && !subs.length && !mediaPath) { box.innerHTML = empty; return; }
+    if (mediaPath) box.appendChild(folderTile(null, ext, true));
+    subs.forEach((f) => box.appendChild(folderTile(f, ext)));
+    here.forEach((c) => box.appendChild(clipTile(c, ext)));
+    if (mediaPath && !here.length && !subs.length) box.insertAdjacentHTML('beforeend', '<div class="msg" style="grid-column:1/-1">This folder is empty. Drag a photo or video onto its tile in the main folder, or onto Back from another folder, to put it here.</div>');
     box.scrollTop = keep;
   });
   markOnScreen();
+}
+function openMediaFolder(rel) {
+  mediaPath = rel || '';
+  renderClips(true); updateMediaFolderUI();
+}
+async function dropOnFolder(toRel) { // the tile that was being dragged goes into that folder
+  const id = dragClipId; dragClipId = null;
+  const c = id == null ? null : clipById(id);
+  if (!c || !c.fromFolder || dirOf(c.rel) === toRel) return;
+  if (clipInUse(c.id)) { showModal('That one is in use', '<p>Stop it and press CLEAR ALL first, then move it.</p>', [{ label: 'OK', cls: 'primary' }]); return; }
+  const r = await window.api.mediaMove(c.rel, toRel);
+  if (!r.ok) { showModal('Could not move it', `<p>${esc(r.error || 'Something went wrong.')}</p>`, [{ label: 'OK', cls: 'primary' }]); return; }
+  syncFolder(r.scan);
+  log(`Media: moved "${c.name}" to ${toRel ? toRel : 'the main folder'}`);
 }
 // Picking on the External page: choose what the selected screen will show, without adding a photo to the Preview.
 function pickClipForScreen(id) {
@@ -2046,7 +2248,6 @@ function markOnScreen() { // a small tag on the tile that is up on the selected 
 }
 
 // ----- media folder: everything in the chosen folder is on the shelf, and it is remembered between runs -----
-let mediaState = { dir: '', exists: false, count: 0 };
 let thumbActive = 0;
 const thumbWaiting = [];
 let thumbsHeld = true; // held until start-up has finished
@@ -2065,7 +2266,8 @@ function queueThumb(c) { // a few at a time, so a big folder does not freeze the
 }
 function syncFolder(r) {
   r = r || {};
-  mediaState = { dir: r.dir || '', exists: !!r.exists, count: (r.files || []).length };
+  mediaState = { dir: r.dir || '', exists: !!r.exists, count: (r.files || []).length, folders: r.folders || [] };
+  while (mediaPath && !mediaState.folders.some((f) => f.rel === mediaPath)) mediaPath = dirOf(mediaPath); // the folder being looked at was removed or renamed: go up
   const want = new Map((r.files || []).map((f, i) => [f.rel, Object.assign({ order: i }, f)]));
   clips.filter((c) => c.fromFolder && (c.dir !== mediaState.dir || !want.has(c.rel)) && !clipInUse(c.id)).forEach((c) => dropClip(c.id)); // gone from the folder (one that is playing stays until it is stopped)
   want.forEach((f) => {
@@ -2079,7 +2281,11 @@ function syncFolder(r) {
 }
 function updateMediaFolderUI() {
   const m = mediaState;
-  $('mediaFolderNow').textContent = !m.dir ? 'No media folder chosen yet.' : !m.exists ? 'Folder not found: ' + m.dir : `Folder: ${m.dir}  -  ${m.count} photo${m.count === 1 ? '' : 's'} and video${m.count === 1 ? '' : 's'} found`;
+  const nHere = clips.filter((c) => c.fromFolder && dirOf(c.rel) === mediaPath).length, nMore = Math.max(0, m.count - nHere);
+  const at = m.dir + (mediaPath ? '\\' + mediaPath.split('/').join('\\') : '');
+  $('mediaFolderNow').textContent = !m.dir ? 'No media folder chosen yet.' : !m.exists ? 'Folder not found: ' + m.dir
+    : !mediaPath && !m.folders.length ? `Folder: ${m.dir}  -  ${m.count} photo${m.count === 1 ? '' : 's'} and video${m.count === 1 ? '' : 's'} found`
+    : `Folder: ${at}  -  ${nHere} photo${nHere === 1 ? '' : 's'} and video${nHere === 1 ? '' : 's'}${nMore ? `, ${nMore} more in other folders` : ''}`;
   $('btnMediaFolderGo').textContent = m.dir ? 'Change in Settings' : 'Choose a folder in Settings';
   if (settingsPage === 'media') showMediaSettings();
 }
@@ -2138,7 +2344,58 @@ document.querySelectorAll('#targetSeg button').forEach((b) => { b.onclick = () =
 let addFromExt = false; // the Add button on the External page picks the file for the screen, not for Preview
 $('btnClipAdd').onclick = () => { addFromExt = false; $('clipFile').click(); };
 $('tvClipAdd').onclick = () => { addFromExt = true; $('clipFile').click(); };
-$('clipFile').onchange = () => { addFiles($('clipFile').files, addFromExt); addFromExt = false; $('clipFile').value = ''; };
+$('clipFile').onchange = () => {
+  const list = [...$('clipFile').files].filter((f) => f.type.startsWith('video/') || f.type.startsWith('image/')), ext = addFromExt;
+  addFromExt = false; $('clipFile').value = '';
+  if (!list.length) return;
+  if (!mediaState.dir || !mediaState.exists) { addFiles(list, ext); return; } // no media folder to keep them in: just for now, as always
+  const n = list.length;
+  showModal('Keep ' + (n === 1 ? 'this file' : 'these ' + n + ' files') + '?',
+    '<p>Keep a copy in your media folder, or use ' + (n === 1 ? 'it' : 'them') + ' just for this service?</p>'
+    + '<p class="small"><b>Keep a copy</b> puts a copy in the main media folder (the original is left alone). Then you can drag it into one of your folders.<br><b>Just for now</b> copies nothing, and ' + (n === 1 ? 'it disappears' : 'they disappear') + ' when RedCast is closed.</p>',
+    [{ label: 'Keep a copy', cls: 'primary', onClick: () => keepFiles(list, ext) }, { label: 'Just for now', onClick: () => addFiles(list, ext) }, { label: 'Cancel' }]);
+};
+async function keepFiles(list, ext) { // copy them into the main media folder, then they are on the shelf like everything else
+  const paths = list.map((f) => ({ path: window.api.pathForFile ? window.api.pathForFile(f) : '', name: f.name }));
+  if (paths.some((p) => !p.path)) { addFiles(list, ext); banner('RedCast could not find where those files are, so they are here just for now.'); return; }
+  log(`Media: copying ${list.length} file${list.length === 1 ? '' : 's'} into the media folder...`);
+  const r = await window.api.mediaImport(paths);
+  if (!r.ok) {
+    showModal('Could not keep them', `<p>${esc(r.error || 'The copy did not work.')}</p><p>You can still use ${list.length === 1 ? 'it' : 'them'} just for now.</p>`, [{ label: 'Use just for now', cls: 'primary', onClick: () => addFiles(list, ext) }, { label: 'Cancel' }]);
+    return;
+  }
+  mediaPath = ''; syncFolder(r.scan);
+  log(`Media: kept ${r.copied.length} file${r.copied.length === 1 ? '' : 's'} in the media folder`);
+  if (r.skipped.length) showModal('Some files were not copied', '<p>' + r.skipped.map((x) => esc(x.name) + ' (' + esc(x.reason) + ')').join('<br>') + '</p>', [{ label: 'OK', cls: 'primary' }]);
+  if (r.copied.length) pickWhenReady(r.copied[0].rel, ext);
+}
+function pickWhenReady(rel, ext) { // like Add files does: the first new file is picked as soon as its picture has loaded
+  let tries = 0;
+  const look = () => {
+    const c = clips.find((k) => k.fromFolder && k.rel === rel);
+    if (c && c.ready && !c.bad) { if (ext) pickClipForScreen(c.id); else selectClip(c.id); return; }
+    if (c && c.bad) return;
+    if (++tries < 40) setTimeout(look, 200);
+  };
+  look();
+}
+$('btnFolderNew').onclick = () => {
+  if (!mediaState.dir || !mediaState.exists) {
+    showModal('Choose a media folder first', '<p>Pick the folder for your photos and videos in Settings. Then you can make folders inside it.</p>', [{ label: 'Choose in Settings', cls: 'primary', onClick: () => openSettings('media') }, { label: 'Cancel' }]);
+    return;
+  }
+  showModal('New folder', '<p>' + (mediaPath ? 'Made inside "' + esc(folderPath(mediaPath)) + '".' : 'Made in the main media folder.') + '</p><input id="newFolderName" type="text" maxlength="80" placeholder="Folder name" autocomplete="off" style="width:100%">',
+    [{ label: 'Create', cls: 'primary', onClick: createFolderNow }, { label: 'Cancel' }]);
+  const inp = $('newFolderName');
+  inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('mBtns').firstChild.click(); } };
+  setTimeout(() => inp.focus(), 30);
+};
+async function createFolderNow() {
+  const r = await window.api.mediaMkdir(mediaPath, $('newFolderName').value);
+  if (!r.ok) { showModal('Could not make the folder', `<p>${esc(r.error || 'Something went wrong.')}</p>`, [{ label: 'OK', cls: 'primary' }]); return; }
+  syncFolder(r.scan);
+  log(`Media: new folder "${r.rel}"`);
+}
 function togglePlay(target) {
   if (isPlayingNow() && pb.clip === selClipId) curPlayer().el.pause();
   else playTarget(target, selClipId);
@@ -2241,16 +2498,41 @@ const webEase = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 
 function webStateNow(it) { // where the page is at this very moment (it is part-way if it is gliding)
   const to = webTarget(it.place), g = it.placeAnim;
   if (!g) return to;
-  const t = Math.max(0, Math.min(1, (performance.now() - g.t0) / g.ms));
+  // The glide is timed by the frames that are really drawn, not by the clock on the wall: a frame that takes long (the first time the corner look is drawn,
+  // or a busy moment) moves the page on by at most 50 ms, so it never jumps, it just takes a moment longer.
+  const now = performance.now();
+  if (g.last == null) { g.last = now; g.el = 0; } else { g.el += Math.min(Math.max(0, now - g.last), 50); g.last = now; }
+  const t = Math.max(0, Math.min(1, g.el / g.ms));
   if (t >= 1) { delete it.placeAnim; return to; }
   const e = webEase(t), L = (p, q) => p + (q - p) * e;
   return { fx: L(g.from.fx, to.fx), fy: L(g.from.fy, to.fy), fw: L(g.from.fw, to.fw), fh: L(g.from.fh, to.fh), rad: to.rad.map((v, i) => L(g.from.rad[i], v)), border: L(g.from.border, to.border), shadow: L(g.from.shadow, to.shadow) };
+}
+// Getting ready for the first glide. The first time the page is drawn small (rounded corners, shadow, outline, the camera behind it) the computer has to prepare
+// those drawing steps, which can make the first move stutter; every later one is smooth. So that preparation is done once, early and out of sight, on a
+// hidden canvas, as soon as a page is loaded (and again just before the first one is shown).
+let webWarm = 0; // 0 = not yet, 1 = done
+function warmWebGlide() {
+  if (webWarm) return; webWarm = 1;
+  try {
+    const W = liveCanvas.width || 1920, H = liveCanvas.height || 1080, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const c = cv.getContext("2d"), from = webTarget("full");
+    ['br', 'tle'].forEach((pl) => {
+      for (let k = 0; k < 3; k++) { // the start, the middle and the end of a glide
+        const it = { type: 'web', x: 0, y: 0, w: W, h: H, place: pl, placeAnim: k === 2 ? null : { from, last: null, el: WEB_GLIDE_MS * (k ? 0.5 : 0.1), ms: WEB_GLIDE_MS } };
+        if (it.placeAnim) { it.placeAnim.last = performance.now(); }
+        c.clearRect(0, 0, W, H); drawItem(c, it, 1, 0, null);
+      }
+    });
+    c.getImageData(0, 0, 1, 1); // makes the computer really carry the drawing out now
+    cv.width = 1; // let the memory go
+  } catch (e) { webWarm = 0; }
 }
 function setWebPlaceLive(place) { // the page is on the Output: slide and scale it from where it is now (even if it was already moving) to the new place
   const lb = liveBaseItem();
   if (!lb || lb.type !== 'web' || lb.place === place) return;
   const from = webStateNow(lb);
-  lb.placeAnim = { from, t0: performance.now(), ms: WEB_GLIDE_MS };
+  warmWebGlide(); // (normally done long before: this only matters if the page was shown in a hurry)
+  lb.placeAnim = { from, last: null, el: 0, ms: WEB_GLIDE_MS };
   lb.place = place;
 }
 drawWebItem = (ctx, it) => {
@@ -2282,6 +2564,7 @@ window.api.on('web:frame', (f) => {
   createImageBitmap(new Blob([f.buf], { type: 'image/jpeg' })).then((b) => {
     if (n < webShown) { b.close(); return; }
     webShown = n; const old = web.bmp; web.bmp = b; if (old) old.close();
+    if (!webWarm) setTimeout(() => { if (web.bmp) warmWebGlide(); }, 400); // a moment after the page appears, out of sight
   }).catch(() => { /* a bad frame is skipped */ });
 });
 window.api.on('web:state', (st) => {
@@ -2311,6 +2594,7 @@ function updateWebUI() {
   const slides = web.on && isSlides(web.url);
   $('webSlideBox').hidden = !slides; $('tvSlideBox').hidden = !slides;
   if (!slides && webAutoTimer) setWebAuto(0);
+  try { renderNextSlide(); } catch (e) { /* start-up */ } // the small picture changes between the current and the next slide when the slideshow goes on or off the air
 }
 // A Google Slides link becomes a clean full-picture slideshow (no editor). Anything else is used as typed.
 function slidesUrl(raw) {
@@ -2319,39 +2603,49 @@ function slidesUrl(raw) {
   return `https://docs.google.com/presentation/d/${m[1] || ''}${m[2]}/embed?start=false&loop=false&rm=minimal`;
 }
 // ----- Next-slide preview: the picture of the slide that comes after the one on the Output (read from the deck by the main process) -----
-const nextSlide = { state: 'idle', done: 0, total: 0, index: -1, url: '', has: false };
-function setNextPicture(buf) {
+const nextSlide = { state: 'idle', done: 0, total: 0, index: -1, url: '', has: false, curUrl: '', hasCur: false };
+// Setting (Settings > Photos & videos): while the slideshow is loaded but not on the Output or a screen, the small picture shows the CURRENT slide instead of the next one.
+let slideCurHidden = readStore('slideCurHidden', true) !== false;
+const webIsLive = () => !!(liveBase() && liveBase().type === 'web') || openScreens().some((s) => s.sent === 'web');
+function setNextPicture(buf, cur) {
   if (nextSlide.url) { URL.revokeObjectURL(nextSlide.url); nextSlide.url = ''; }
-  nextSlide.has = !!buf;
+  if (nextSlide.curUrl) { URL.revokeObjectURL(nextSlide.curUrl); nextSlide.curUrl = ''; }
+  nextSlide.has = !!buf; nextSlide.hasCur = !!cur;
   if (buf) nextSlide.url = URL.createObjectURL(new Blob([new Uint8Array(buf)], { type: 'image/jpeg' })); // the bytes of a small JPEG
+  if (cur) nextSlide.curUrl = URL.createObjectURL(new Blob([new Uint8Array(cur)], { type: 'image/jpeg' }));
 }
 function renderNextSlide() {
   // The picture is shown as soon as it is known, even while the rest of the deck is still being read in the background.
   const s = nextSlide, reading = s.state === 'scanning';
+  const showCur = slideCurHidden && s.index >= 0 && s.hasCur && s.state !== 'failed' && !webIsLive(); // off the air: the slide you are on
   let msg = '', num = '';
-  if (s.state === 'failed') msg = 'No next-slide picture for this page';
+  if (showCur) num = reading ? `slide ${s.index + 1}` : `${s.index + 1} of ${s.total}`;
+  else if (s.state === 'failed') msg = 'No next-slide picture for this page';
   else if (s.index >= 0 && s.has) num = reading ? `slide ${s.index + 2}` : `${s.index + 2} of ${s.total}`;
   else if (s.index >= 0) msg = reading ? 'Reading the next slide...' : 'This is the last slide';
   else msg = reading ? (s.done > 1 ? `Reading the slides... ${s.done}` : 'Reading the slides...') : 'Finding where you are...';
   document.querySelectorAll('.nextslide').forEach((box) => {
     box.hidden = s.state === 'idle';
     const img = box.querySelector('img'), m = box.querySelector('.nsmsg');
-    const showImg = s.state !== 'failed' && s.index >= 0 && s.has;
-    if (showImg && img.src !== s.url) img.src = s.url;
+    const showImg = showCur || (s.state !== 'failed' && s.index >= 0 && s.has), want = showCur ? s.curUrl : s.url;
+    box.querySelector('.nshead span').textContent = showCur ? 'Current slide' : 'Next slide';
+    if (showImg && img.src !== want) img.src = want;
     img.style.display = showImg ? '' : 'none';
     m.style.display = msg ? '' : 'none'; m.textContent = msg;
     box.querySelector('.nsnum').textContent = num;
   });
 }
 document.querySelectorAll('.nextslide .nsre').forEach((b) => { b.onclick = () => window.api.webRescan(); });
+$('slideCurHidden').checked = slideCurHidden;
+$('slideCurHidden').onchange = () => { slideCurHidden = $('slideCurHidden').checked; try { localStorage.setItem('slideCurHidden', JSON.stringify(slideCurHidden)); } catch (e) { /* ignore */ } renderNextSlide(); };
 window.api.on('web:deck', (d) => {
   nextSlide.state = d.state; nextSlide.done = d.done || 0; nextSlide.total = d.total || 0;
-  if (d.state === 'idle' || d.state === 'failed' || (d.state === 'scanning' && !d.done)) { nextSlide.index = -1; setNextPicture(null); } // a new read starts from nothing; progress keeps what is known
+  if (d.state === 'idle' || d.state === 'failed' || (d.state === 'scanning' && !d.done)) { nextSlide.index = -1; setNextPicture(null, null); } // a new read starts from nothing; progress keeps what is known
   renderNextSlide();
 });
 window.api.on('web:slide', (m) => {
-  if (!m) { nextSlide.index = -1; setNextPicture(null); }
-  else { nextSlide.index = m.index; setNextPicture(m.next); } // the total comes from the deck's own events, so it is never out of date
+  if (!m) { nextSlide.index = -1; setNextPicture(null, null); }
+  else { nextSlide.index = m.index; setNextPicture(m.next, m.cur); } // the total comes from the deck's own events, so it is never out of date
   renderNextSlide();
 });
 let webAutoTimer = null;
@@ -2422,6 +2716,7 @@ $('webShow').onclick = () => {
     endTech(false);
     try { curPlayer().el.pause(); } catch (e) { /* no video playing */ }
     const b = liveBase();
+    warmWebGlide();
     if (!(b && b.type === 'web')) setLiveBase('web', { place: web.place }, true, true);
   }
   if (toTv) { sc.armed = 'web'; sendScreen(sc); }
@@ -2978,6 +3273,7 @@ function startRecorder(o, resume) {
     streamAudio = null;
   };
   recorder.start(200);
+  sendStartedAt = Date.now();
   streaming = true; userStopped = false;
   if (!resume) { streamStart = Date.now(); samples = []; longFramesTotal = 0; diskWarned = 0; viewerCount = null; ehvSeen.clear(); ehvWarned = 0; setTimeout(checkDisk, 2500); setTimeout(pollViewers, 20000); }
   liveCanvas.classList.add('onair');
