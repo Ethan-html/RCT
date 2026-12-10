@@ -72,8 +72,9 @@ with sync_playwright() as p:
             pg.evaluate(f"document.querySelector('#dockTabs button[data-tab=\"{tab}\"]').click()"); pg.wait_for_timeout(120)
             if not pg.locator('#vidbar').is_visible(): check(False, tag + f'the video bar disappeared on the {tab} tab'); break
         else: check(True, tag + 'the video bar stays in view on every media tab')
+        pg.evaluate(f"putPhotoUp({I['Welcome slide']})"); pg.wait_for_timeout(150)  # a photo goes on Preview when it is double-clicked (selecting it only picks it)
         check(pg.evaluate("document.getElementById('btnGo').classList.contains('ready')"), tag + 'SEND lights up because a photo waiting in Preview differs from the Output')
-        pg.evaluate(f"selectClip({I['Offering slide']})"); pg.wait_for_timeout(150)
+        pg.evaluate(f"selectClip({I['Offering slide']}); putPhotoUp({I['Offering slide']})"); pg.wait_for_timeout(150)
         check(pg.evaluate("document.getElementById('btnGo').classList.contains('ready')"), tag + 'and stays lit when another photo is chosen')
         pg.click('#btnGo'); pg.wait_for_timeout(500)
         check(not pg.evaluate("document.getElementById('btnGo').classList.contains('ready')"), tag + 'after a successful SEND the button is back to normal')

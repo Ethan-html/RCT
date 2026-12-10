@@ -165,13 +165,20 @@ function resetLookGeometry(slot) {
   commit();
 }
 // A photo is an overlay (not the base picture): move it, resize it (shape stays), then SEND.
+// Photos pile up: each one added sits above the ones already there (but below a verse or name), a little lower and to the right of the last so
+// they can all be seen and grabbed. A photo that is already in Preview is not added a second time: it is selected so it can be moved.
 function addPhoto(clipId, nw, nh) {
+  const have = preview.items.find((i) => i.type === 'photo' && i.clipId === clipId);
+  if (have) { preview.sel = have.id; commit(); return; }
   const ar = nw && nh ? nw / nh : 16 / 9;
   let w = 1300, h = w / ar;
   if (h > 800) { h = 800; w = h * ar; }
-  const it = newItem('photo', { clipId, w: Math.round(w), h: Math.round(h), x: Math.round((W - w) / 2), y: Math.round((H - h) / 2) });
-  preview.items = preview.items.filter((i) => i.type !== 'photo');
-  preview.items.splice(1, 0, it); // above the camera, below any verse or name
+  const n = preview.items.filter((i) => i.type === 'photo').length, off = Math.min(n, 6) * 48;
+  const it = newItem('photo', { clipId, w: Math.round(w), h: Math.round(h),
+    x: Math.round(Math.max(0, Math.min(W - w, (W - w) / 2 + off))), y: Math.round(Math.max(0, Math.min(H - h, (H - h) / 2 + off))) });
+  let at = 1; // above the camera, below any verse or name, and above the photos already there
+  preview.items.forEach((i, k) => { if (i.type === 'photo') at = k + 1; });
+  preview.items.splice(at, 0, it);
   preview.sel = null; // click it in Preview if you want to move or resize it
   commit();
 }

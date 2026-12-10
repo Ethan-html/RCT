@@ -977,3 +977,6 @@ button.tech[data-stage="holding"] {
 .audiopane label.switch { padding: 6px 12px; }
 .audiopane .atop .lvl { margin-top: 6px; }
 .audiopane .ain .arow2 button { white-space: nowrap; padding: 0 12px; }
+
+/* Settings cards: a switch is a whole-row control. A general rule that puts form labels in the narrow left column was squeezing it into a thin box. */
+.cards :is(.card, #capBody) > label.switch:not(.check) { grid-column: 1 / -1; min-height: 52px; font-size: inherit; font-weight: inherit; display: flex; align-items: center; }

@@ -1314,7 +1314,7 @@ $('btnTech').onclick = () => {
       if (!c || !c.ready || c.bad) return say('That file is not ready.');
       endTech(false);
       if (c.kind === 'video') { playTarget('stream', c.id); }
-      else { selectClip(c.id); goLive(); }
+      else { preview.items = preview.items.filter((i) => i.type !== 'photo'); selectClip(c.id); putPhotoUp(c.id); goLive(); } // the phone sends just this photo
       log('REMOTE play: ' + c.name); return { ok: true };
     },
     stopvideo: () => { stopPlayback(); return { ok: true }; },
@@ -2135,11 +2135,14 @@ function addFiles(list, ext) {
   const files = [...list].filter((f) => f.type.startsWith('video/') || f.type.startsWith('image/'));
   files.forEach((f, i) => addClipFile(f, i === 0, ext));
 }
-function selectClip(id) {
+function selectClip(id) { // picking a file only selects it. A photo goes up on Preview when it is double-clicked or Add to Preview is pressed (putPhotoUp).
   selClipId = id;
-  const c = clipById(id);
-  if (c && c.kind === 'image' && c.thumb) addPhoto(id, c.thumb.naturalWidth, c.thumb.naturalHeight); // photos are overlays in Preview
   renderClips(); updateMediaUI(); try { updateDispUI(); } catch (e) { /* screens are not set up yet */ }
+}
+function putPhotoUp(id) { // a photo goes on Preview as an overlay; more than one can be there at the same time
+  const c = clipById(id);
+  if (!c || c.kind !== 'image' || !c.thumb || !c.ready || c.bad) return;
+  addPhoto(c.id, c.thumb.naturalWidth, c.thumb.naturalHeight);
 }
 function stepClip(d) {
   const ready = clips.filter((c) => c.ready && !c.bad);
@@ -2180,6 +2183,7 @@ function clipTile(c, ext) { // ext = the smaller pick-list on the External page 
     if (!ext && e.target.classList.contains('cq')) { addToQueue(c.id); return; }
     if (c.ready && !c.bad) { if (ext) pickClipForScreen(c.id); else selectClip(c.id); }
   };
+  if (!ext && c.kind === 'image') t.ondblclick = (e) => { if (e.target.tagName === 'I' || e.target.classList.contains('cq')) return; selectClip(c.id); putPhotoUp(c.id); }; // double-click: up on Preview
   return t;
 }
 const FOLDER_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4.1c.5 0 1 .2 1.3.6L12.3 6H18.5A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>';
@@ -2268,6 +2272,7 @@ function syncFolder(r) {
   r = r || {};
   mediaState = { dir: r.dir || '', exists: !!r.exists, count: (r.files || []).length, folders: r.folders || [] };
   while (mediaPath && !mediaState.folders.some((f) => f.rel === mediaPath)) mediaPath = dirOf(mediaPath); // the folder being looked at was removed or renamed: go up
+  $('btnFolderNew').hidden = !(mediaState.dir && mediaState.exists); // there is nothing to make a folder in until a media folder is chosen
   const want = new Map((r.files || []).map((f, i) => [f.rel, Object.assign({ order: i }, f)]));
   clips.filter((c) => c.fromFolder && (c.dir !== mediaState.dir || !want.has(c.rel)) && !clipInUse(c.id)).forEach((c) => dropClip(c.id)); // gone from the folder (one that is playing stays until it is stopped)
   want.forEach((f) => {
@@ -2402,7 +2407,7 @@ function togglePlay(target) {
 }
 $('cStop').onclick = () => { playback.stop(); log('STOP video'); };
 $('cPlay').onclick = () => togglePlay(pb.target);
-$('pAdd').onclick = () => { const c = clipById(selClipId); if (c && c.thumb) addPhoto(c.id, c.thumb.naturalWidth, c.thumb.naturalHeight); };
+$('pAdd').onclick = () => { if (selClipId != null) putPhotoUp(selClipId); };
 $('pPhotoTv').onclick = () => { const s = activeScreen(); if (!s) { screenNotOpen(s); return; } s.armed = 'media'; sendScreen(s); };
 function seekTo(v) { const p = curPlayer(); if (p.clip === selClipId && p.el.duration) p.el.currentTime = v / 1000 * p.el.duration; }
 $('cSeek').oninput = () => seekTo($('cSeek').value);
@@ -2451,7 +2456,7 @@ function fmtMs(s) { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s 
 
 // ---------- Web page: shown on the stream and/or an external screen, and used with the mouse and keyboard from here ----------
 const web = { on: false, url: '', title: '', loading: false, error: '', bmp: null, ptr: null, target: 'stream', place: (['full', 'tl', 'tr', 'bl', 'br', 'tle', 'tre', 'ble', 'bre'].includes(readStore('webPlace', 'full')) ? readStore('webPlace', 'full') : 'full') };
-let webSeq = 0, webShown = 0;
+let webSeq = 0, webShown = 0, webGoneSeq = 0;
 function drawWebFrame(ctx, x, y, w, h) {
   ctx.fillStyle = '#000'; ctx.fillRect(x, y, w, h);
   if (web.bmp) {
@@ -2570,7 +2575,13 @@ window.api.on('web:frame', (f) => {
 window.api.on('web:state', (st) => {
   web.url = st.url || ''; web.title = st.title || ''; web.loading = !!st.loading; web.error = st.error || '';
   web.on = !!web.url;
-  if (!web.on) { if (web.bmp) { web.bmp.close(); web.bmp = null; } web.ptr = null; }
+  if (!web.on) {
+    web.ptr = null;
+    // Closing: the page is fading off the Output right now. Keep its last picture until that fade is over, so the page and its white outline fade away
+    // together. (Dropping the picture at once made the page go black while its outline was still fading.)
+    const gone = ++webGoneSeq, clear = () => { if (gone === webGoneSeq && !web.on && web.bmp) { web.bmp.close(); web.bmp = null; } };
+    if (live.fade) setTimeout(clear, FADE_MS + 150); else clear();
+  } else webGoneSeq++;
   [['webUrl'], ['tvWebUrl']].forEach(([id]) => { const el = $(id); if (el && document.activeElement !== el && web.url) el.value = web.url; });
   updateWebUI();
 });
