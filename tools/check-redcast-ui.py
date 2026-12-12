@@ -1,6 +1,6 @@
 """Checks the Redcast screen changes of the thirteenth pass in a real browser (Chromium through Playwright), with no Electron and no camera.
 Run:  python3 tools/check-redcast-ui.py        (needs:  pip install playwright   and   playwright install chromium)
- 1. Countdown cards are compact, and the minutes countdown reads MM:SS.
+ 1. Countdown cards are the same size as the other lower thirds (they were compact for a while), and the minutes countdown reads MM:SS.
  2. Saved websites: save, list, load, forget, and still there after the screen is reloaded.
  3. Show it / Take it off: Show shrinks while Take it off grows (and back), nothing is cut off at 1366x768 and 1920x1080.
  5. Audio tab layout and controls; 6. Bible translations page (grouping, switching, saving, find).
@@ -34,14 +34,14 @@ with sync_playwright() as p:
     r = pg.evaluate("""() => {
       const m = { type: 'card', kind: 'countdown', mode: 'minutes', minutes: 5, id: 'x1' };
       const t = countdownText(m).big, box = lookBox('countdown');
-      return { t, h: box.h, saved: LOOK_DEFAULTS.countdown.boxH };
+      return { t, h: box.h, saved: LOOK_DEFAULTS.countdown.boxH, others: ['welcome', 'thanks', 'follow', 'give'].map((k) => lookBox(k).h) };
     }""")
     check(r['t'] == '05:00', f'5-minute countdown reads MM:SS ("{r["t"]}")')
-    check(r['h'] <= 160 and r['h'] < 280, f'countdown box is compact ({r["h"]} px tall, was 280)')
-    pg.evaluate("localStorage.setItem('look.countdown', JSON.stringify(Object.assign({}, looks.countdown, { boxH: 280 }))); localStorage.removeItem('cdCompactV')")
+    check(all(h == r['h'] for h in r['others']) and r['h'] == 280, f'the countdown box is the same size as Welcome, Thank you, Follow us and Give ({r["h"]} px; the others {r["others"]})')
+    pg.evaluate("localStorage.setItem('look.countdown', JSON.stringify(Object.assign({}, looks.countdown, { boxH: 150 }))); localStorage.removeItem('cdFullV')")
     pg.reload(); pg.wait_for_timeout(1500)
-    check(pg.evaluate("looks.countdown.boxH") == 150, 'an old saved countdown that was never resized becomes compact')
-    pg.evaluate("localStorage.setItem('look.countdown', JSON.stringify(Object.assign({}, looks.countdown, { boxH: 220 }))); localStorage.removeItem('cdCompactV')")
+    check(pg.evaluate("looks.countdown.boxH") == 280, 'a saved compact countdown (150) goes back to the normal lower third size')
+    pg.evaluate("localStorage.setItem('look.countdown', JSON.stringify(Object.assign({}, looks.countdown, { boxH: 220 }))); localStorage.removeItem('cdFullV')")
     pg.reload(); pg.wait_for_timeout(1500)
     check(pg.evaluate("looks.countdown.boxH") == 220, 'a countdown height the operator chose is kept')
     pg.close()

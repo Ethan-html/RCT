@@ -980,3 +980,14 @@ button.tech[data-stage="holding"] {
 
 /* Settings cards: a switch is a whole-row control. A general rule that puts form labels in the narrow left column was squeezing it into a thin box. */
 .cards :is(.card, #capBody) > label.switch:not(.check) { grid-column: 1 / -1; min-height: 52px; font-size: inherit; font-weight: inherit; display: flex; align-items: center; }
+
+/* ---- Easy button (Settings > Window layout turns it on): sits just right of the Show / External / Settings tabs and does not move them ---- */
+.tabswrap { position: relative; display: inline-flex; align-items: center; }
+#btnEasy { position: absolute; left: calc(100% + 12px); top: 50%; transform: translateY(-50%); height: 30px; padding: 0 14px 0 11px; display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; font-size: 13px; font-weight: 650; white-space: nowrap; background: var(--raise); border: 1px solid var(--line2); color: var(--text); }
+#btnEasy:hover { background: var(--raise2); border-color: #4a4a4a; }
+#btnEasy svg { width: 15px; height: 15px; flex: none; }
+#btnEasy.on { border-color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+#btnEasy .ls { display: none; }
+#btnEasy.short .lf, #btnEasy.icon span { display: none; }
+#btnEasy.short .ls { display: inline; }
+#btnEasy.icon { padding: 0; width: 34px; justify-content: center; gap: 0; }

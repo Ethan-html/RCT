@@ -11,11 +11,14 @@
 
 <header id="topbar">
   <div class="topleft"><div class="brandwrap"><svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><rect x="16" y="16" width="480" height="480" rx="112" fill="#141414" stroke="#2e2e2e" stroke-width="4"/><circle cx="256" cy="256" r="52" fill="#ef4b52"/><g fill="none" stroke="#ebebeb" stroke-width="30" stroke-linecap="round"><path d="M164 164A130 130 0 0 0 164 348"/><path d="M348 164A130 130 0 0 1 348 348"/></g><g fill="none" stroke="#ebebeb" stroke-width="26" stroke-linecap="round" opacity=".55"><path d="M108 108A210 210 0 0 0 108 404"/><path d="M404 108A210 210 0 0 1 404 404"/></g></svg><div class="brand" id="brandName">Redcast</div><div id="liveStats" hidden></div><div id="camReconnect" class="recon" hidden>Reconnecting camera...</div></div></div>
-  <nav id="viewTabs" class="seg">
-    <button data-view="Show" class="on" title="Ctrl+1">Show</button>
-    <button data-view="TV" title="Ctrl+2">External</button>
-    <button data-view="Settings" title="Ctrl+3">Settings</button>
-  </nav>
+  <div class="tabswrap">
+    <nav id="viewTabs" class="seg">
+      <button data-view="Show" class="on" title="Ctrl+1">Show</button>
+      <button data-view="TV" title="Ctrl+2">External</button>
+      <button data-view="Settings" title="Ctrl+3">Settings</button>
+    </nav>
+    <button id="btnEasy" type="button" hidden></button>
+  </div>
   <div class="topright lights">
     <span class="pill" id="pCam"><i></i><span>Camera</span></span>
     <span class="pill" id="pAud"><i></i><span>Audio</span></span>
@@ -275,7 +278,12 @@
         <button class="layopt" data-lay="A"><svg viewBox="0 0 120 76" aria-hidden="true"><rect x="4" y="4" width="54" height="30" rx="3"/><rect x="62" y="4" width="54" height="30" rx="3"/><rect x="4" y="38" width="112" height="34" rx="3"/></svg><b>Standard</b><small>Preview and Output side by side on top, the tabs underneath.</small></button>
         <button class="layopt" data-lay="B"><svg viewBox="0 0 120 76" aria-hidden="true"><rect x="4" y="12" width="84" height="52" rx="3"/><rect x="92" y="12" width="24" height="52" rx="3"/></svg><b>Livestream only</b><small>Just the Output and the stream buttons. No Preview and no tabs. External screens still work, and you can add videos and photos from the External page.</small></button>
         <button class="layopt" data-lay="C"><svg viewBox="0 0 120 76" aria-hidden="true"><rect x="4" y="4" width="44" height="25" rx="3"/><rect x="4" y="32" width="44" height="10" rx="3"/><rect x="4" y="45" width="44" height="25" rx="3"/><rect x="52" y="4" width="64" height="66" rx="3"/></svg><b>Stacked</b><small>Preview above the Output on the left with SEND between them, and the tabs on the right.</small></button>
-      </div></section>
+      </div>
+      <div class="cards one" style="margin-top:18px"><div class="card">
+        <h3>Easy button</h3>
+        <label class="switch"><input type="checkbox" id="easyOn"><span class="track" aria-hidden="true"></span><span class="swtext"><b>Show an Easy button on the Show page</b><small>One press clears everything away and shows just the picture and the stream buttons (Livestream only). Press it again to go back to the layout you were using.</small></span></label>
+        <div class="small" id="easyNote"></div>
+      </div></div></section>
 <section class="spage" data-page="keys" hidden><h2 class="ptitle">Keyboard shortcuts</h2>
       <div class="psub">These work on the matching page. They are ignored while you are typing in a box, except Send.</div>
       <div class="keycols">

@@ -1060,6 +1060,8 @@ function setDock(tab) {
 }
 // Views: Show (the service screen), TV, Looks. Keys only act in Show, like the real thing on Sunday.
 let view = 'Show';
+let easyOn = !!readStore('easyBtn', false), easyFrom = readStore('easyFrom', ''), easyPressing = false; // the Easy button (see below, after setLayout)
+if (!['A', 'C'].includes(easyFrom)) easyFrom = '';
 const VIEW_ORDER = ['Show', 'TV', 'Settings'];
 let lastViewChange = 0;
 function setView(v) {
@@ -1071,6 +1073,7 @@ function setView(v) {
   if (v === 'TV') { refreshScreens(); updateMediaUI(); try { fitTv(); } catch (e) { /* start-up */ } }
   if (v === 'Settings') showPage(settingsPage);
   if (v !== prevView) { lastViewChange = performance.now(); slideIn($('view' + v), slideDir(VIEW_ORDER, prevView, v)); }
+  syncEasy();
 }
 let settingsPage = 'cards';
 function showPage(p) {
@@ -1174,9 +1177,50 @@ function setLayout(l, noSave) {
   if (zoomed) setZoom(null);
   if (!noSave) { try { localStorage.setItem('layout', JSON.stringify(layout)); } catch (e) { /* ignore */ } try { window.api.setLayout(layout); } catch (e) { /* ignore */ } }
   document.querySelectorAll('.layopt').forEach((b) => b.classList.toggle('on', b.dataset.lay === layout));
+  if (!noSave && !easyPressing && easyFrom) { easyFrom = ''; saveEasy(); } // the layout was changed some other way: the one the Easy button would return to is forgotten
+  syncEasy();
   fitAll();
 }
 document.querySelectorAll('.layopt').forEach((b) => { b.onclick = () => setLayout(b.dataset.lay); });
+// ---------- Easy button ----------
+// Off unless switched on in Settings > Window layout. One press on the Show page goes to Livestream only (the simplest screen, for someone who does not
+// need the rest); the next press goes back to the layout it was pressed from, which is remembered (also after a restart).
+// It cannot be switched on while already on Livestream only, because then there would be no layout to go back to.
+const EASY_ICON = { in: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>', out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>' };
+function saveEasy() { try { localStorage.setItem('easyBtn', JSON.stringify(easyOn)); localStorage.setItem('easyFrom', JSON.stringify(easyFrom)); } catch (e) { /* ignore */ } }
+function syncEasy() {
+  const b = $('btnEasy'), sw = $('easyOn');
+  if (!b || !sw) return;
+  const simple = layout === 'B';
+  b.hidden = !(easyOn && view === 'Show');
+  b.innerHTML = (simple ? EASY_ICON.out : EASY_ICON.in) + '<span class="lf">' + (simple ? 'Full view' : 'Easy view') + '</span><span class="ls">' + (simple ? 'Full' : 'Easy') + '</span>';
+  b.title = simple ? 'Go back to the layout you were using' : 'Clear the screen: just the picture and the stream buttons';
+  b.classList.toggle('on', simple);
+  sw.checked = easyOn; sw.disabled = simple && !easyOn;
+  $('easyNote').textContent = simple && !easyOn ? 'You are on Livestream only right now. Switch to Standard or Stacked first, then turn this on, so there is a layout to go back to.' : '';
+  fitEasy();
+}
+function fitEasy() { // on a narrow window, with long status lights, the label gets shorter (Easy view > Easy > just the icon) so it never runs into them
+  const b = $('btnEasy'), lights = document.querySelector('#topbar .topright');
+  if (!b || b.hidden || !lights) return;
+  b.classList.remove('short', 'icon');
+  const clash = () => b.getBoundingClientRect().right > lights.getBoundingClientRect().left - 5;
+  if (clash()) { b.classList.add('short'); if (clash()) { b.classList.remove('short'); b.classList.add('icon'); } }
+}
+if (window.ResizeObserver) new ResizeObserver(() => fitEasy()).observe($('topbar'));
+new ResizeObserver(() => fitEasy()).observe(document.querySelector('#topbar .topright'));
+$('btnEasy').onclick = () => {
+  easyPressing = true;
+  try {
+    if (layout === 'B') { const back = easyFrom || 'A'; easyFrom = ''; saveEasy(); setLayout(back); }
+    else { easyFrom = layout; saveEasy(); setLayout('B'); }
+  } finally { easyPressing = false; }
+};
+$('easyOn').onchange = () => {
+  if (layout === 'B' && $('easyOn').checked) { $('easyOn').checked = false; syncEasy(); return; }
+  easyOn = $('easyOn').checked; if (!easyOn) easyFrom = '';
+  saveEasy(); syncEasy();
+};
 document.querySelectorAll('.card.adv > h3').forEach((h) => { h.onclick = () => h.parentElement.classList.toggle('open'); }); // technical cards stay folded until asked for
 document.querySelectorAll('.zExit').forEach((b) => { b.onclick = () => setZoom(null); });
 $('zSend').onclick = () => $('btnGo').click();
@@ -1566,8 +1610,8 @@ function loadLooks() {
   // Version 3: every kind now has its own different animation and no light sweep by default, so older saved animation choices are dropped once.
   let tidy = false;
   try { tidy = localStorage.getItem('looksVersion') !== '3'; } catch (e) { /* ignore */ }
-  let compactCd = true;
-  try { compactCd = localStorage.getItem('cdCompactV') === '1'; } catch (e) { /* ignore */ }
+  let fullCd = true;
+  try { fullCd = localStorage.getItem('cdFullV') === '1'; } catch (e) { /* ignore */ }
   let tidyName = false;
   try { tidyName = localStorage.getItem('nameAnimV') !== '1'; localStorage.setItem('nameAnimV', '1'); } catch (e) { /* ignore */ }
   Object.keys(LOOK_DEFAULTS).forEach((sl) => {
@@ -1578,7 +1622,7 @@ function loadLooks() {
       delete o.anim; delete o.animMs; delete o.shine;
       if (d) { o.anim = d.s.anim; if (d.s.animMs) o.animMs = d.s.animMs; }
     }
-    if (sl === 'countdown' && !compactCd && o.boxH === 280) o.boxH = COUNTDOWN_BOX_H; // an untouched (old default) countdown becomes the compact one; a height the operator chose is kept
+    if (sl === 'countdown' && !fullCd && o.boxH === 150) delete o.boxH; // the compact countdown of an earlier version goes back to the normal lower third size (once); a height the operator chose is kept
     setLook(sl, o); // old saved looks are tidied by setLook
   });
   // The countdown used to have its own cyan fill. Once, an untouched one takes the fill of the other lower thirds (the Bible verse look); a fill the operator chose is kept.
@@ -1592,7 +1636,7 @@ function loadLooks() {
     }
     try { localStorage.setItem('cdFillV', '1'); localStorage.setItem('look.countdown', JSON.stringify(looks.countdown)); } catch (e) { /* ignore */ }
   }
-  if (!compactCd) { try { localStorage.setItem('cdCompactV', '1'); localStorage.setItem('look.countdown', JSON.stringify(looks.countdown)); } catch (e) { /* ignore */ } }
+  if (!fullCd) { try { localStorage.setItem('cdFullV', '1'); localStorage.setItem('look.countdown', JSON.stringify(looks.countdown)); } catch (e) { /* ignore */ } }
   if (tidy || tidyName) { try { localStorage.setItem('looksVersion', '3'); Object.keys(LOOK_DEFAULTS).forEach((sl) => localStorage.setItem('look.' + sl, JSON.stringify(looks[sl]))); } catch (e) { /* ignore */ } }
   buildLookControls('name');
 }

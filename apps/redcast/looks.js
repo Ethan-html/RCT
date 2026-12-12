@@ -164,13 +164,12 @@ const BASE_STYLE = {
 };
 const fromDesign = (id, extra) => Object.assign({}, BASE_STYLE, designById(id).s, extra || {});
 // Out of the box every kind of lower third and name moves in its own way, and none of them rely on the light sweep.
-const COUNTDOWN_BOX_H = 150; // was 280; the full lower third boxes are 280-300 high, the countdown does not need that much of the picture
 const LOOK_DEFAULTS = {
   verse: fromDesign('modern-dark', { boxH: 300, anim: 'rise', animMs: 550 }),
   name: fromDesign('plate-navy', { boxW: 900, boxH: 150, boxX: 100, boxBottom: 110, anim: 'slide', animMs: 600 }),
   welcome: fromDesign('burgundy', { align: 'center', anim: 'unfold', animMs: 750 }),
   thanks: fromDesign('glass-blue', { align: 'center', anim: 'fade', animMs: 1100 }),
-  countdown: fromDesign('modern-dark', { align: 'center', anim: 'flip', animMs: 650, boxH: COUNTDOWN_BOX_H }), // compact: it only has to hold one line of words and the time
+  countdown: fromDesign('modern-dark', { align: 'center', anim: 'flip', animMs: 650 }), // the same size as Welcome, Thank you, Follow us and Give (a compact 150 px version looked small and unlike the rest)
   follow: fromDesign('wave-sunset', { align: 'center', anim: 'bounce', animMs: 800 }),
   give: fromDesign('angled-teal', { align: 'center', anim: 'curtain', animMs: 700 }),
   message: fromDesign('frame-gold', { align: 'center', anim: 'typewriter', animMs: 900 }),
