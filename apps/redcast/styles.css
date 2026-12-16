@@ -991,3 +991,14 @@ button.tech[data-stage="holding"] {
 #btnEasy.short .lf, #btnEasy.icon span { display: none; }
 #btnEasy.short .ls { display: inline; }
 #btnEasy.icon { padding: 0; width: 34px; justify-content: center; gap: 0; }
+
+/* removing a saved copy asks twice; dragging files in from Windows lights the box */
+.clip i.sure { width: auto; padding: 0 9px; border-radius: 11px; background: var(--accent); color: #fff; font-size: 12px; }
+.bcol.filedrop, .tvshelf.filedrop { outline: 2px dashed var(--accent); outline-offset: -4px; background: rgba(239,75,82,.07); }
+
+/* Stream / External / Both: the highlight glides to the chosen button */
+.seg.glide { position: relative; isolation: isolate; }
+.seg.glide > button { position: relative; z-index: 1; }
+.seg.glide > button.on, .tseg.glide button.on { background: transparent; box-shadow: none; color: var(--text); }
+.seg.glide > .gthumb { position: absolute; z-index: 0; left: 0; top: 0; border-radius: 7px; background: var(--raise2); box-shadow: inset 0 -2px 0 var(--accent); pointer-events: none; transition: transform .26s cubic-bezier(.4, 0, .2, 1), width .26s cubic-bezier(.4, 0, .2, 1), height .26s; will-change: transform; }
+@media (prefers-reduced-motion: reduce) { .seg.glide > .gthumb { transition: none; } }

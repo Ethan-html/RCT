@@ -11,6 +11,13 @@ const PORT = 8765;                 // Redcast listens here, on this computer onl
 const REDCAM_STATE = 'http://127.0.0.1:8080/api/sermon/state';
 const GRACE_MS = 15000;            // leaving the Sermon scene and coming back within this long counts as one continuous sermon
 const MIN_PART_SEC = 2;
+// Where the cut really starts and ends, compared with the moment the button was pressed (owner request, 2026-12-13):
+// - START: the camera is still turning to the Sermon scene when the button is pressed, so the cut starts a few seconds LATER.
+//   (The cut snaps back to the video's last keyframe, up to about 2 seconds, so the real start comes out 3 to 5 seconds after the press.)
+// - END: the cut stops a touch BEFORE the button for the next scene is pressed, so the camera moving away is not in it.
+// Neither applies where it makes no sense: a camera that was already on the Sermon scene when the stream began, or a stream that ended during the sermon.
+const START_DELAY_MS = 5000;
+const END_EARLY_MS = 500;
 
 function create(env) { // env: { ffmpegPath, log }
   let sess = null;     // { folder, segments: [{ file, start, end }], sermon: [{ start, end }] }
@@ -32,7 +39,7 @@ function create(env) { // env: { ffmpegPath, log }
       const req = http.get(REDCAM_STATE, { timeout: 1500 }, (res) => {
         let b = '';
         res.on('data', (d) => { b += d; if (b.length > 2000) res.destroy(); });
-        res.on('end', () => { try { if (JSON.parse(b).inSermon) { log('the camera is already on the Sermon scene'); event('start'); } } catch (e) { /* ignore */ } });
+        res.on('end', () => { try { if (JSON.parse(b).inSermon) { log('the camera is already on the Sermon scene'); event('start', { settled: true }); } } catch (e) { /* ignore */ } });
       });
       req.on('error', () => {}); req.on('timeout', () => req.destroy());
     } catch (e) { /* Redcam is not running */ }
@@ -46,13 +53,13 @@ function create(env) { // env: { ffmpegPath, log }
     const s = sess && sess.segments[sess.segments.length - 1];
     if (s && s.start !== null && s.end === null) { s.end = Date.now(); save(); }
   }
-  function event(kind) {
+  function event(kind, opts) {
     if (!sess) { log('Redcam said "' + kind + '" but nothing is being recorded, so it was ignored (a stream with no backup copy cannot be cut)'); return; } // nothing is recording: nothing to cut
     const now = Date.now(), last = sess.sermon[sess.sermon.length - 1];
     if (kind === 'start') {
       if (last && last.end === null) return;                                    // already in the sermon
       if (last && now - last.end <= GRACE_MS) { last.end = null; log('back within the grace time, one continuous sermon'); }
-      else { sess.sermon.push({ start: now, end: null }); log('started'); }
+      else { sess.sermon.push(Object.assign({ start: now, end: null }, opts && opts.settled ? { settled: true } : {})); log('started'); }
     } else if (kind === 'end') {
       if (last && last.end === null) { last.end = now; log('ended'); }
     }
@@ -85,12 +92,12 @@ function create(env) { // env: { ffmpegPath, log }
     try {
       const ends = s.segments.map((g) => g.end).filter((x) => x !== null);
       const streamEnd = ends.length ? Math.max(...ends) : Date.now();
-      s.sermon.forEach((i) => { if (i.end === null) i.end = streamEnd; }); // the stream ended while still on the Sermon scene
+      s.sermon.forEach((i) => { if (i.end === null) { i.end = streamEnd; i.byStream = true; } }); // the stream ended while still on the Sermon scene
       if (!s.sermon.length || !full || !fs.existsSync(full)) {
         log(!s.sermon.length ? 'the camera never went to the Sermon scene while recording, so nothing was cut (is the Sermon scene chosen in Redcam Settings > Camera?)' : 'the full recording was not found, so nothing was cut');
         try { fs.unlinkSync(path.join(s.folder, '.sermon-session.json')); } catch (e) { /* ignore */ } return; }
       sess = s; // toOffset reads it
-      const spans = s.sermon.map((i) => [toOffset(i.start), toOffset(i.end)]).filter(([a, b]) => b - a >= MIN_PART_SEC);
+      const spans = s.sermon.map((i) => [toOffset(i.start + (i.settled ? 0 : START_DELAY_MS)), toOffset(i.end - (i.byStream ? 0 : END_EARLY_MS))]).filter(([a, b]) => b - a >= MIN_PART_SEC);
       sess = null;
       const parts = [];
       for (let k = 0; k < spans.length; k++) {
@@ -129,4 +136,4 @@ function create(env) { // env: { ffmpegPath, log }
   const listen = () => { try { server.listen(PORT, '127.0.0.1'); } catch (e) { /* ignore */ } };
   return { listen, begin, event, segmentStart, firstChunk, segmentEnd, finish };
 }
-module.exports = { create };
+module.exports = { create, START_DELAY_MS, END_EARLY_MS };

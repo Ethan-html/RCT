@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('api', {
   mediaMkdir: (parentRel, name) => ipcRenderer.invoke('media:mkdir', parentRel, name),
   mediaMove: (rel, toRel) => ipcRenderer.invoke('media:move', rel, toRel),
   mediaImport: (list) => ipcRenderer.invoke('media:import', list),
+  mediaDelete: (rel) => ipcRenderer.invoke('media:delete', rel),
   pathForFile: (f) => { try { return webUtils.getPathForFile(f) || ''; } catch (e) { return ''; } }, // the place a chosen file lives (Electron no longer gives it as file.path)
   ltList: () => ipcRenderer.invoke('lt:list'),
   ltImport: () => ipcRenderer.invoke('lt:import'),

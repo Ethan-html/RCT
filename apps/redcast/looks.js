@@ -31,10 +31,16 @@ const NAME_PRESETS = [
   { id: 'slant', name: 'Slanted' }, { id: 'glassplate', name: 'Glass' }, { id: 'solidplate', name: 'Solid' }, { id: 'box', name: 'Box' },
   { id: 'arrow', name: 'Arrow' }, { id: 'ticket', name: 'Ticket' }, { id: 'flag', name: 'Flag' }, { id: 'bracket', name: 'Corner brackets' },
   { id: 'sideline', name: 'Side line' }, { id: 'fadebar', name: 'Fading bar' }, { id: 'dframe', name: 'Double frame' },
+  // the same kind of plates, with the small text (the title) ABOVE the name
+  { id: 'plateT', name: 'Plate, small text on top' }, { id: 'duoT', name: 'Two blocks, small text on top' }, { id: 'bar2T', name: 'Bar and strip, small text on top' },
+  { id: 'underlineT', name: 'Underline, small text on top' }, { id: 'pillT', name: 'Pill, small text on top' }, { id: 'slantT', name: 'Slanted, small text on top' },
+  { id: 'glassplateT', name: 'Glass, small text on top' }, { id: 'ticketT', name: 'Ticket, small text on top' }, { id: 'sidelineT', name: 'Side line, small text on top' },
 ];
+// which plate each "small text on top" layout is built from
+const TOP_OF = { plateT: 'plate', duoT: 'duo', bar2T: 'bar2', underlineT: 'underline', pillT: 'pill', slantT: 'slant', glassplateT: 'glassplate', ticketT: 'ticket', sidelineT: 'sideline' };
 const isPlate = (p) => NAME_PRESETS.some((x) => x.id === p);
 // Each slide-in shape has its own natural way of arriving. Picking a design or a shape uses it (it can still be changed after).
-const SHAPE_ANIM = { plate: 'slide', duo: 'blocks', bar2: 'unfold', tag: 'rise', underline: 'line', pill: 'pop', slant: 'diag', glassplate: 'fade', solidplate: 'flip', box: 'flicker', arrow: 'slide', ticket: 'zoomout', flag: 'wipe', bracket: 'focus', sideline: 'spring', fadebar: 'wipe', dframe: 'blinds' };
+const SHAPE_ANIM = { plate: 'slide', duo: 'blocks', bar2: 'unfold', tag: 'rise', underline: 'line', pill: 'pop', slant: 'diag', glassplate: 'fade', solidplate: 'flip', box: 'flicker', arrow: 'slide', ticket: 'zoomout', flag: 'wipe', bracket: 'focus', sideline: 'spring', fadebar: 'wipe', dframe: 'blinds', plateT: 'slide', duoT: 'blocks', bar2T: 'unfold', underlineT: 'line', pillT: 'pop', slantT: 'diag', glassplateT: 'fade', ticketT: 'zoomout', sidelineT: 'spring' };
 
 // Ready-made picture backgrounds (full-width strips). Uploaded ones are added to this list by app.js.
 const BUILTIN_BGS = [
@@ -146,6 +152,16 @@ const DESIGNS_NAME = [
   DES('sideline-red', 'Red side line', 'Light and airy', { preset: 'sideline', bg: '#000000', opacity: 80, accent: '#e63946', shadow: true, anim: 'wipe' }),
   DES('fadebar-black', 'Fading bar', 'Light and airy', { preset: 'fadebar', bg: '#000000', opacity: 88, accent: '#f5b800', shadow: true, anim: 'wipe', animMs: 700 }),
   DES('dframe-gold', 'Double frame', 'Classic', { preset: 'dframe', bg: '#0c0c10', opacity: 92, accent: '#d4af37', font: 'Georgia', titleColor: '#e8d9a0', anim: 'blinds', animMs: 800 }),
+  DES('plateT-navy', 'Navy plate, title on top', 'Small text on top', { preset: 'plateT', bg: '#0a1e50', opacity: 92, accent: '#f5b800', anim: 'slide' }),
+  DES('plateT-charcoal', 'Charcoal plate, title on top', 'Small text on top', { preset: 'plateT', bg: '#1b1b1d', opacity: 94, accent: '#ffffff', anim: 'spring' }),
+  DES('duoT-red', 'Red blocks, title on top', 'Small text on top', { preset: 'duoT', bg: '#141414', opacity: 94, accent: '#d7263d', titleColor: '#e8e8e8', anim: 'blocks', animMs: 700 }),
+  DES('bar2T-gold', 'Gold strip, title on top', 'Small text on top', { preset: 'bar2T', bg: '#14141a', opacity: 94, accent: '#d4af37', titleColor: '#1a1405', anim: 'unfold' }),
+  DES('underlineT-white', 'Underline, title on top', 'Small text on top', { preset: 'underlineT', accent: '#ffffff', shadow: true, anim: 'line' }),
+  DES('pillT-dark', 'Pill, title on top', 'Small text on top', { preset: 'pillT', bg: '#101216', opacity: 92, accent: '#f5b800', anim: 'pop', animMs: 650 }),
+  DES('slantT-teal', 'Slanted, title on top', 'Small text on top', { preset: 'slantT', bg: '#0b1f2a', opacity: 94, accent: '#18c7b0', anim: 'diag', animMs: 650 }),
+  DES('glassT-dark', 'Glass, title on top', 'Small text on top', { preset: 'glassplateT', bg: '#101820', opacity: 65, accent: '#ffffff', shadow: true, anim: 'fade' }),
+  DES('ticketT-gold', 'Ticket, title on top', 'Small text on top', { preset: 'ticketT', bg: '#161208', opacity: 95, accent: '#d4af37', anim: 'zoomout' }),
+  DES('sidelineT-white', 'Side line, title on top', 'Small text on top', { preset: 'sidelineT', bg: '#000000', opacity: 80, accent: '#ffffff', shadow: true, anim: 'spring' }),
   DES('dframe-light', 'Light frame', 'Classic', Object.assign({ preset: 'dframe', bg: '#f4f5f8', opacity: 97, accent: '#1b3a8a', font: 'Georgia', anim: 'focus', animMs: 800 }, LIGHT)),
 ];
 const designById = (id) => DESIGNS_FULL.find((d) => d.id === id) || DESIGNS_NAME.find((d) => d.id === id) || null;
@@ -455,7 +471,7 @@ function drawPanelBg(ctx, st, img, x, y, w, h) {
 }
 
 function shadowOn(ctx, st, h) {
-  if (st.shadow || st.preset === 'minimal' || st.preset === 'underline') { ctx.shadowColor = 'rgba(0,0,0,0.75)'; ctx.shadowBlur = Math.max(4, h * 0.05); ctx.shadowOffsetY = 2; }
+  if (st.shadow || st.preset === 'minimal' || st.preset === 'underline' || st.preset === 'underlineT') { ctx.shadowColor = 'rgba(0,0,0,0.75)'; ctx.shadowBlur = Math.max(4, h * 0.05); ctx.shadowOffsetY = 2; }
 }
 const shadowOff = (ctx) => { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; };
 
@@ -695,21 +711,33 @@ function plateLayoutRaw(ctx, st, name, title, h, shrink) {
   if (hasT) { ctx.font = fontStr(st.titleWeight, tsz, st.font); tw = ctx.measureText(ttl).width; }
   const pad = h * 0.17 * st.pad / 100, mx = Math.max(nw, tw), col = hexA(st.bg, st.opacity);
   const bg = [], tx = [];
-  const addName = (x, y, c, cx, cw, row) => tx.push({ s: nm, x, y, size: nsz, w: st.nameWeight, c, row: row || 1, cx, cw });
-  const addTitle = (x, y, c, cx, cw, row) => { if (hasT) tx.push({ s: ttl, x, y, size: tsz, w: st.titleWeight, c, row: row || 2, cx, cw }); };
+  const addName = (x, y, c, cx, cw, row) => tx.push({ s: nm, k: 'n', x, y, size: nsz, w: st.nameWeight, c, row: row || 1, cx, cw });
+  const addTitle = (x, y, c, cx, cw, row) => { if (hasT) tx.push({ s: ttl, k: 't', x, y, size: tsz, w: st.titleWeight, c, row: row || 2, cx, cw }); };
   let W;
-  switch (st.preset) {
-    case 'duo': { // name on a coloured block, title on a dark block under it
-      const r1 = hasT ? h * 0.58 : h, r2 = h - r1, W1 = pad * 2 + nw, W2 = pad * 2 + tw;
+  const top = !!TOP_OF[st.preset] && hasT;              // the small text goes ABOVE the name (without a title there is nothing to put on top)
+  const base = TOP_OF[st.preset] || st.preset;
+  switch (base) {
+    case 'duo': { // name on a coloured block, title on a dark block under it (or, small text on top: the title block first)
+      const r1 = hasT ? h * (top ? 0.38 : 0.58) : h, r2 = h - r1, W1 = pad * 2 + nw, W2 = pad * 2 + tw;
       W = Math.max(W1, hasT ? W2 : 0);
+      if (top) {
+        bg.push({ t: 'rect', x: 0, y: 0, w: W2, h: r1, c: col }, { t: 'rect', x: 0, y: r1, w: W1, h: r2, c: st.accent });
+        addTitle(pad, r1 / 2, st.titleColor, 0, W2, 1); addName(pad, r1 + r2 / 2, st.nameColor, 0, W1, 2);
+        break;
+      }
       bg.push({ t: 'rect', x: 0, y: 0, w: W1, h: r1, c: st.accent });
       if (hasT) bg.push({ t: 'rect', x: 0, y: r1, w: W2, h: r2, c: col });
       addName(pad, r1 / 2, st.nameColor, 0, W1); addTitle(pad, r1 + r2 / 2, st.titleColor, 0, W2);
       break;
     }
-    case 'bar2': { // dark bar with the name, a coloured strip with the title
-      const r1 = hasT ? h * 0.64 : h, r2 = h - r1;
+    case 'bar2': { // dark bar with the name, a coloured strip with the title (small text on top: the strip first)
+      const r1 = hasT ? h * (top ? 0.36 : 0.64) : h, r2 = h - r1;
       W = pad * 2 + mx;
+      if (top) {
+        bg.push({ t: 'rect', x: 0, y: 0, w: W, h: r1, c: st.accent }, { t: 'rect', x: 0, y: r1, w: W, h: r2, c: col });
+        addTitle(pad, r1 / 2, st.titleColor, 0, W, 1); addName(pad, r1 + r2 / 2, st.nameColor, 0, W, 2);
+        break;
+      }
       bg.push({ t: 'rect', x: 0, y: 0, w: W, h: r1, c: col });
       if (hasT) bg.push({ t: 'rect', x: 0, y: r1, w: W, h: r2, c: st.accent });
       addName(pad, r1 / 2, st.nameColor, 0, W); addTitle(pad, r1 + r2 / 2, st.titleColor, 0, W);
@@ -726,8 +754,9 @@ function plateLayoutRaw(ctx, st, name, title, h, shrink) {
     }
     case 'underline': { // no box at all: words with a coloured line
       W = mx + pad * 0.9;
-      const ly = h * (hasT ? 0.55 : 0.8);
+      const ly = h * (hasT ? (top ? 0.38 : 0.55) : 0.8);
       bg.push({ t: 'rect', x: pad * 0.3, y: ly, w: mx + pad * 0.3, h: Math.max(3, h * 0.03), c: st.accent });
+      if (top) { addTitle(pad * 0.3, h * 0.19, st.titleColor, 0, W, 1); addName(pad * 0.3, h * 0.68, st.nameColor, 0, W, 2); break; } // small text, the line, then the name
       addName(pad * 0.3, h * (hasT ? 0.33 : 0.47), st.nameColor, 0, W); addTitle(pad * 0.3, h * 0.76, st.titleColor, 0, W);
       break;
     }
@@ -820,6 +849,9 @@ function plateLayoutRaw(ctx, st, name, title, h, shrink) {
       addName(x0, h * (hasT ? 0.37 : 0.5), st.nameColor, bar, W - bar); addTitle(x0, h * 0.72, st.titleColor, bar, W - bar);
     }
   }
+  if (top && !['duo', 'bar2', 'underline'].includes(base)) { // one block: the title goes up, the name comes down, and the title appears first
+    tx.forEach((r) => { if (r.k === 't') { r.y = h * 0.27; r.row = 1; } else { r.y = h * 0.66; r.row = 2; } });
+  }
   return { W: Math.round(Math.max(W, 120)), h, bg, tx };
 }
 function drawPlateBg(ctx, L, ox, oy, only) {
@@ -882,7 +914,7 @@ function lineAnimState(e) {
   return { line: easeOutCubic(e.p / 0.8), text: easeOutCubic((e.p - 0.2) / 0.8), ein: true };
 }
 function drawNameLine(ctx, it, L, e, st) {
-  const a = lineAnimState(e), h = it.h, onTop = st.preset === 'underline', center = st.align === 'center';
+  const a = lineAnimState(e), h = it.h, onTop = st.preset === 'underline' || st.preset === 'underlineT', center = st.align === 'center';
   const left = L.bg.length ? Math.min(...L.bg.map((b) => b.x || 0)) : 0;
   const right = L.bg.length ? Math.max(...L.bg.map((b) => (b.x || 0) + (b.w || L.W))) : L.W;
   const paintBg = () => {
@@ -941,6 +973,8 @@ function drawNameBlocks(ctx, it, L, e, st) {
   });
   shadowOff(ctx); ctx.restore();
 }
+// entrances that move or reveal the whole plate: the words travel with it instead of fading in separately
+const SLIDE_WITH_TEXT = new Set(['rise', 'slide', 'slideR', 'drop', 'tilt', 'zoom', 'bounce', 'unfold', 'flip', 'pop', 'diag', 'spring', 'grow', 'zoomout', 'wipe', 'wipeR', 'curtain', 'blinds']);
 function drawNameItem(ctx, it, e) {
   const st = looks.name;
   const L = plateLayout(ctx, st, it.name, it.title, it.h);
@@ -948,11 +982,14 @@ function drawNameItem(ctx, it, e) {
   if (st.anim === 'blocks') { drawNameBlocks(ctx, it, L, e, st); return; }
   if (st.anim === 'line') { if (st.showText === false) drawPlateBg(ctx, L, it.x, it.y); else drawNameLine(ctx, it, L, e, st); return; }
   const it2 = Object.assign({}, it, { w: L.W }); // the plate is as wide as its words
-  const ta = beginLookAnim(ctx, st, it2, e);
+  let ta = beginLookAnim(ctx, st, it2, e);
   drawPlateBg(ctx, L, it.x, it.y);
   drawShine(ctx, st, it2);
   if (st.showText === false) return;
-  const t = sinceAppear(it.id), a1 = stagger(t, 150, 450), a2 = stagger(t, 330, 450);
+  // When the plate slides, grows or drops in, the words go in WITH it (they used to fade in a moment later, on their own).
+  const ride = SLIDE_WITH_TEXT.has(st.anim);
+  if (ride) ta = 1;
+  const t = sinceAppear(it.id), a1 = ride ? 1 : stagger(t, 150, 450), a2 = ride ? 1 : stagger(t, 330, 450);
   const fr = typedFracs(L.tx.map((r) => r.s.length), typeFrac(st, e));
   ctx.save();
   ctx.textBaseline = 'middle';
@@ -963,7 +1000,7 @@ function drawNameItem(ctx, it, e) {
   L.tx.forEach((r, i) => {
     const a = r.row === 1 ? a1 : a2;
     ctx.font = fontStr(r.w, r.size, st.font); ctx.fillStyle = r.c; ctx.globalAlpha = g0 * a;
-    const x = it.x + (center ? r.cx + r.cw / 2 : r.x) + st.textX / 100 * L.W + (1 - a) * 30;
+    const x = it.x + (center ? r.cx + r.cw / 2 : r.x) + st.textX / 100 * L.W + (ride ? 0 : (1 - a) * 30);
     typedText(ctx, r.s, x, it.y + r.y + st.textY / 100 * it.h, fr[i]);
   });
   shadowOff(ctx);
@@ -1016,7 +1053,7 @@ function countdownText(it) {
     left = Math.round((end - Date.now()) / 1000);
   } else { // counting down N minutes from the moment it goes on the Output
     const total = (it.minutes || 5) * 60, started = appearAt[it.id];
-    left = started === undefined ? total : Math.round(total - (performance.now() - started) / 1000);
+    left = started === undefined ? total : Math.round(total - (performance.now() - started) / 1000); // waiting in Preview: it stays at the full time and does not count down
   }
   if (left <= 0) return { big: 'Starting now', over: true };
   const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
@@ -1070,7 +1107,7 @@ function drawCardItem(ctx, it, e) {
       ctx.fillText(cl, cx, it.y + h * (h < 200 ? 0.31 : 0.3));
       spaced(0);
       const sz = fitText(ctx, cd.big, 'bold', h * (cd.small ? 0.2 : 0.46), it.w * 0.7, st.font);
-      const tick = cd.over || cd.small ? 1 : 1 + 0.012 * Math.pow(1 - (Date.now() % 1000) / 1000, 6); // a very small tick each second (it used to pulse much more)
+      const tick = cd.over || cd.small || appearAt[it.id] === undefined ? 1 : 1 + 0.012 * Math.pow(1 - (Date.now() % 1000) / 1000, 6); // a very small tick each second (it used to pulse much more)
       ctx.fillStyle = cd.over ? st.accent : st.nameColor; ctx.globalAlpha = g0 * a2;
       ctx.save(); ctx.translate(cx, it.y + h * 0.3 + sz + h * 0.04); ctx.scale(tick, tick); ctx.fillText(cd.big, 0, -sz * 0.1 * (tick - 1) * 4); ctx.restore();
       ctx.globalAlpha = g0;

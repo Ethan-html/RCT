@@ -50,6 +50,10 @@ FS = """
     T.calls.push(['import', list.map((x) => x.path)]); const copied = list.map((x) => { const nm = x.name; T.files.push(mk(nm, 'image')); return { name: nm, rel: nm }; });
     return { ok: true, copied, skipped: [], scan: scan() };
   };
+  window.api.mediaDelete = async (rel) => {
+    T.calls.push(['delete', rel]); const i = T.files.findIndex((x) => x.rel === rel); if (i < 0) return { ok: true, gone: true, scan: scan() };
+    T.files.splice(i, 1); return { ok: true, scan: scan() };
+  };
   window.api.pathForFile = (f) => 'D:\\\\USB\\\\' + f.name;
 })();
 """ % (json.dumps(U(png)), json.dumps(U(vid)))
@@ -142,7 +146,22 @@ with sync_playwright() as p:
     tt = pg.evaluate(JS_TILES)
     temp = [x for x in tt if x['name'] in ('Flyer', 'Hymn board')]
     check(len(temp) == 2, 'but the files are on the shelf for this session: ' + str([x['name'] for x in temp]))
-    check(pg.evaluate("clips.filter((c) => !c.fromFolder).length") == 2 and pg.evaluate("document.querySelectorAll('#clipList .clip i').length") == 2, 'they can be removed again with the x')
+    check(pg.evaluate("clips.filter((c) => !c.fromFolder).length") == 2 and pg.evaluate("[...document.querySelectorAll('#clipList .clip:not(.folder)')].every((t) => t.querySelector('i'))"), 'every file tile has an x (just-for-now files and saved copies alike)')
+    # a saved copy: the x asks twice, then the file is deleted from the media folder; a just-for-now file is only taken off the shelf
+    x = pg.locator('#clipList .clip:has(.cname:text-is("Logo")) i'); x.click(); pg.wait_for_timeout(200)
+    check('Logo' in names(pg) and not any(c[0] == 'delete' for c in pg.evaluate('__T.calls')) and 'Delete?' in x.inner_text(), 'the x on a saved file first asks (Delete?) and deletes nothing yet')
+    x.click(); pg.wait_for_timeout(500)
+    check(['delete', 'Logo.png'] in pg.evaluate('__T.calls') and 'Logo' not in names(pg), 'pressing it again deletes that file from the media folder and from the shelf')
+    pg.locator('#clipList .clip:has(.cname:text-is("Flyer")) i').click(); pg.wait_for_timeout(300)
+    check('Flyer' not in names(pg) and not any(c[0] == 'delete' and 'Flyer' in c[1] for c in pg.evaluate('__T.calls')), 'a just-for-now file goes off the shelf at once and no file is touched')
+    # dragging files in from Windows asks the same question as the Add files button
+    pg.evaluate("""() => { const dt = new DataTransfer(); dt.items.add(new File(['x'], 'Dropped.png', { type: 'image/png' }));
+      const z = document.getElementById('clipList').closest('.bcol');
+      z.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      z.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      z.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); }"""); pg.wait_for_timeout(400)
+    check('Keep a copy' in pg.inner_text('#mBtns') and 'Just for now' in pg.inner_text('#mBtns'), 'dropping a file on the Videos and photos box asks Keep a copy / Just for now, like the Add files button')
+    pg.click('#mBtns button:text-is("Cancel")'); pg.wait_for_timeout(200)
     # remove those two, then keep
     pg.evaluate("clips.filter((c) => !c.fromFolder).map((c) => c.id).forEach((id) => { dropClip(id); }); renderClips();")
     add([usb_a]); pg.click('#mBtns button:text-is("Keep a copy")'); pg.wait_for_timeout(1500)

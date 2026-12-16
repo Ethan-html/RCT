@@ -460,7 +460,18 @@ handle('tool:run', (name) => runTool(name));
 handle('boot:retry', () => boot());
 handle('boot:skip', async () => { setStage(null); await afterInstall(); });
 
-app.on('second-instance', (_e, argv) => { showWindow(); if (argv.includes('--launcher') && stage !== 'updates') { setStage(null); } });
+// Opening the launcher again while it is waiting in the tray. If it was asked for with --launcher, just show it.
+// Otherwise, when no app is open (or shutting down), treat it like a fresh start and do what the startup setting says
+// (ask / open everything / launcher only). With an app already open, just bring the window forward.
+app.on('second-instance', (_e, argv) => {
+  const wantsLauncher = argv.includes('--launcher');
+  const busyStages = ['install', 'installed', 'needRepo', 'error', 'scan', 'screens', 'updates'];
+  const idle = !registry.some((r) => rt.isBusy(r.id)) && !installing_any() && !busyStages.includes(stage);
+  if (wantsLauncher) { showWindow(); if (stage !== 'updates') setStage(null); return; }
+  if (idle && stage !== 'choose') { decideStartup(false).catch((e) => say(String(e.message || e))); return; }
+  showWindow();
+});
+function installing_any() { return Object.keys(installing).some((k) => installing[k]); }
 app.on('window-all-closed', () => { /* stay alive in the tray */ });
 app.on('before-quit', () => { quitting = true; });
 app.whenReady().then(() => {

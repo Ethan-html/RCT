@@ -396,6 +396,19 @@ const noMediaFolder = { ok: false, error: 'There is no media folder to put it in
 const withScan = (r) => (r && r.ok ? Object.assign(r, { scan: scanMedia() }) : r);
 ipcMain.handle('media:mkdir', (e, parentRel, name) => (mediaDir && fs.existsSync(mediaDir) ? withScan(mediafolders.makeFolder(mediaDir, String(parentRel || ''), name)) : noMediaFolder));
 ipcMain.handle('media:move', (e, rel, toRel) => (mediaDir && fs.existsSync(mediaDir) ? withScan(mediafolders.moveFile(mediaDir, String(rel || ''), String(toRel || ''))) : noMediaFolder));
+// Remove a file from the media folder. It goes to the Recycle Bin (not erased for good), so a slip can be undone.
+ipcMain.handle('media:delete', async (e, rel) => {
+  if (!mediaDir || !fs.existsSync(mediaDir)) return noMediaFolder;
+  const full = mediafolders.inside(mediaDir, String(rel || ''));
+  if (!full || full === path.resolve(mediaDir) || !mediafolders.kindOf(full)) return { ok: false, error: 'Not allowed.' };
+  if (!fs.existsSync(full)) return withScan({ ok: true, gone: true });          // already gone: just refresh the shelf
+  try { await shell.trashItem(full); }
+  catch (err) {
+    try { await new Promise((r) => setTimeout(r, 400)); await shell.trashItem(full); }   // a file that was just playing can take a moment to let go
+    catch (err2) { return { ok: false, error: 'Could not remove it: ' + (err2.message || err2) }; }
+  }
+  return withScan({ ok: true });
+});
 ipcMain.handle('media:import', async (e, list) => {
   if (!mediaDir || !fs.existsSync(mediaDir)) return noMediaFolder;
   const r = await mediafolders.importCopy(mediaDir, (Array.isArray(list) ? list : []).slice(0, 200), '');

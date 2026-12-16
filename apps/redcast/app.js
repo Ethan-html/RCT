@@ -2120,7 +2120,7 @@ function restoreScreen(s) {
     log(`External display ${screenName(s)}: back to the photo`);
     return;
   }
-  s.armed = b && ['live', 'preview', 'pattern'].includes(b.src) ? b.src : 'black';
+  s.armed = b && ['live', 'preview', 'pattern', 'web'].includes(b.src) ? b.src : 'black'; // (a web page that was up goes back up too; if it has been closed since, applyScreen falls back to black)
   applyScreen(s, false);
 }
 function onClipEnded() {
@@ -2205,10 +2205,22 @@ function dropClip(id) {
   if (preview.items.some((i) => i.clipId === id)) { preview.items = preview.items.filter((i) => i.clipId !== id); preview.sel = null; commit(); }
   if (selClipId === id) selClipId = null;
 }
-function removeClip(id) {
+async function removeClip(id) {
+  const c = clipById(id);
+  if (!c) return;
   if (clipInUse(id)) { showModal('That one is in use', '<p>Stop it and press CLEAR ALL first, then remove it.</p>', [{ label: 'OK', cls: 'primary' }]); return; }
+  const rel = c.fromFolder ? c.rel : null, name = c.name;
   dropClip(id);
   renderClips(); renderQueue(); updateMediaUI();
+  if (rel == null) return;                            // added just for now: there is no copy on disk to delete
+  const r = await window.api.mediaDelete(rel);        // a saved copy in the media folder: it goes to the Recycle Bin
+  if (!r || !r.ok) {
+    showModal('Could not remove it', `<p>${esc((r && r.error) || 'Something went wrong.')}</p><p>It is still in the media folder.</p>`, [{ label: 'OK', cls: 'primary' }]);
+    try { syncFolder(await window.api.mediaScan()); } catch (e) { /* the next scan brings it back */ }
+    return;
+  }
+  syncFolder(r.scan);
+  log(`Media: removed "${name}" from the media folder (Recycle Bin)`);
 }
 function clipTile(c, ext) { // ext = the smaller pick-list on the External page (no queue or remove buttons there)
   const t = document.createElement('div');
@@ -2216,14 +2228,20 @@ function clipTile(c, ext) { // ext = the smaller pick-list on the External page 
   t.dataset.id = c.id;
   t.dataset.kind = c.kind; // the coloured bar along the top: photo = blue, video = red (it replaces the old VIDEO / PHOTO text tags)
   const pic = `<div class="cpic">${c.thumb ? `<img src="${c.thumb.src}" alt="">` : '<div class="ph">Loading...</div>'}</div>`;
-  t.innerHTML = `${pic}<div class="cname" title="${esc(c.name)}">${esc(c.name)}</div>${c.bad ? '<div class="cmeta bad">Could not open</div>' : ''}${!ext && c.kind === 'video' ? '<button class="cq">+ Queue</button>' : ''}${!ext && !c.fromFolder ? '<i title="Remove">x</i>' : ''}<span class="onscr">On screen</span>`;
+  t.innerHTML = `${pic}<div class="cname" title="${esc(c.name)}">${esc(c.name)}</div>${c.bad ? '<div class="cmeta bad">Could not open</div>' : ''}${!ext && c.kind === 'video' ? '<button class="cq">+ Queue</button>' : ''}${!ext ? `<i title="${c.fromFolder ? 'Delete this file from the media folder (it goes to the Recycle Bin)' : 'Remove from the shelf'}">x</i>` : ''}<span class="onscr">On screen</span>`;
   if (!ext && c.fromFolder) { // drag it onto a folder to file it there
     t.draggable = true;
     t.ondragstart = (e) => { dragClipId = c.id; t.classList.add('dragging'); try { e.dataTransfer.setData('text/plain', c.name); e.dataTransfer.effectAllowed = 'move'; } catch (x) { /* ignore */ } };
     t.ondragend = () => { dragClipId = null; t.classList.remove('dragging'); document.querySelectorAll('.clip.folder.drop').forEach((f) => f.classList.remove('drop')); };
   }
   t.onclick = (e) => {
-    if (!ext && e.target.tagName === 'I') { removeClip(c.id); return; }
+    if (!ext && e.target.tagName === 'I') { // a saved copy asks twice (press again within 3 seconds); a just-for-now file goes at once
+      const x = e.target;
+      if (!c.fromFolder || x.dataset.sure) { removeClip(c.id); return; }
+      x.dataset.sure = '1'; x.classList.add('sure'); x.textContent = 'Delete?';
+      setTimeout(() => { if (x.isConnected) { x.dataset.sure = ''; x.classList.remove('sure'); x.textContent = 'x'; } }, 3000);
+      return;
+    }
     if (!ext && e.target.classList.contains('cq')) { addToQueue(c.id); return; }
     if (c.ready && !c.bad) { if (ext) pickClipForScreen(c.id); else selectClip(c.id); }
   };
@@ -2388,6 +2406,27 @@ $('qClear').onclick = () => { queue.length = 0; qi = -1; renderQueue(); };
 $('cQueueAdd').onclick = () => addToQueue();
 
 // ----- Content tab controls -----
+// The Stream / External / Both choice: a highlight that glides from one button to the next instead of snapping.
+// The buttons keep doing exactly what they did (they only change their "on" class); this just follows that class.
+function glideSeg(seg) {
+  if (!seg || seg.querySelector(':scope > .gthumb')) return;
+  const th = document.createElement('span'); th.className = 'gthumb'; th.setAttribute('aria-hidden', 'true');
+  seg.classList.add('glide'); seg.insertBefore(th, seg.firstChild);
+  let placed = false;
+  const place = () => {
+    const on = seg.querySelector('button.on');
+    if (!on || !on.offsetWidth) { th.style.opacity = '0'; placed = false; return; }   // hidden right now: place it when it shows
+    if (!placed) { th.style.transition = 'none'; }
+    th.style.opacity = '1';
+    th.style.width = on.offsetWidth + 'px'; th.style.height = on.offsetHeight + 'px';
+    th.style.transform = 'translate(' + on.offsetLeft + 'px, ' + on.offsetTop + 'px)';
+    if (!placed) { void th.offsetWidth; th.style.transition = ''; placed = true; }
+  };
+  new MutationObserver(place).observe(seg, { attributes: true, attributeFilter: ['class'], subtree: true });
+  if (window.ResizeObserver) new ResizeObserver(place).observe(seg);
+  place();
+}
+document.querySelectorAll('.tseg').forEach(glideSeg);
 function applyTargetSeg() { document.querySelectorAll('#targetSeg button').forEach((b) => b.classList.toggle('on', b.dataset.t === pb.target)); }
 document.querySelectorAll('#targetSeg button').forEach((b) => { b.onclick = () => { pb.target = b.dataset.t; applyTargetSeg(); saveSettings(); }; });
 let addFromExt = false; // the Add button on the External page picks the file for the screen, not for Preview
@@ -2396,6 +2435,10 @@ $('tvClipAdd').onclick = () => { addFromExt = true; $('clipFile').click(); };
 $('clipFile').onchange = () => {
   const list = [...$('clipFile').files].filter((f) => f.type.startsWith('video/') || f.type.startsWith('image/')), ext = addFromExt;
   addFromExt = false; $('clipFile').value = '';
+  offerFiles(list, ext);
+};
+// Dragging files in from Windows does exactly what the Add files button does (same Keep a copy / Just for now question).
+function offerFiles(list, ext) {
   if (!list.length) return;
   if (!mediaState.dir || !mediaState.exists) { addFiles(list, ext); return; } // no media folder to keep them in: just for now, as always
   const n = list.length;
@@ -2403,7 +2446,27 @@ $('clipFile').onchange = () => {
     '<p>Keep a copy in your media folder, or use ' + (n === 1 ? 'it' : 'them') + ' just for this service?</p>'
     + '<p class="small"><b>Keep a copy</b> puts a copy in the main media folder (the original is left alone). Then you can drag it into one of your folders.<br><b>Just for now</b> copies nothing, and ' + (n === 1 ? 'it disappears' : 'they disappear') + ' when RedCast is closed.</p>',
     [{ label: 'Keep a copy', cls: 'primary', onClick: () => keepFiles(list, ext) }, { label: 'Just for now', onClick: () => addFiles(list, ext) }, { label: 'Cancel' }]);
-};
+}
+(function dropFilesIn() {
+  const hasFiles = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+  const zone = (el, ext) => {
+    if (!el) return;
+    let depth = 0;
+    el.addEventListener('dragenter', (e) => { if (!hasFiles(e) || dragClipId != null) return; depth++; el.classList.add('filedrop'); });
+    el.addEventListener('dragover', (e) => { if (!hasFiles(e) || dragClipId != null) return; e.preventDefault(); try { e.dataTransfer.dropEffect = 'copy'; } catch (x) { /* ignore */ } });
+    el.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) el.classList.remove('filedrop'); });
+    el.addEventListener('drop', (e) => {
+      if (!hasFiles(e) || dragClipId != null) return;
+      e.preventDefault(); e.stopPropagation(); depth = 0; el.classList.remove('filedrop');
+      offerFiles([...e.dataTransfer.files].filter((f) => f.type.startsWith('video/') || f.type.startsWith('image/')), ext);
+    });
+  };
+  zone($('clipList').closest('.bcol'), false);        // the Videos and photos box
+  zone(document.querySelector('.tvshelf'), true);     // the External page's list
+  // anywhere else on the window a dropped file must not make Redcast open it as a page
+  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('drop', (e) => { if (hasFiles(e)) e.preventDefault(); });
+})();
 async function keepFiles(list, ext) { // copy them into the main media folder, then they are on the shelf like everything else
   const paths = list.map((f) => ({ path: window.api.pathForFile ? window.api.pathForFile(f) : '', name: f.name }));
   if (paths.some((p) => !p.path)) { addFiles(list, ext); banner('RedCast could not find where those files are, so they are here just for now.'); return; }
