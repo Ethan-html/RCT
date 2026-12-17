@@ -28,9 +28,26 @@ function drawScreenPicture(ctx, x, y, w, h) {
   } else ctx.drawImage(screenVideo, r.sx, r.sy, r.sw, r.sh, x + (w - r.sw * k) / 2, y + (h - r.sh * k) / 2, r.sw * k, r.sh * k);
 }
 
+// Camera 2 (optional): a second camera on this PC, or a phone. app.js starts it and fills cam2.* ; it is a plain base picture like the camera and the screen.
+const cam2Video = document.createElement('video');
+cam2Video.muted = true; cam2Video.playsInline = true;
+const cam2 = { ready: false, name: '', fit: 'fit', lostAt: 0 }; // ready = a picture is arriving now; lostAt = when it stopped (0 = not lost)
+function drawCam2Picture(ctx, x, y, w, h) {
+  ctx.fillStyle = '#000'; ctx.fillRect(x, y, w, h);
+  const vw = cam2Video.videoWidth, vh = cam2Video.videoHeight;
+  if (!vw || !vh || cam2Video.readyState < 2) { // never connected: say so. A connection that dropped keeps its last picture (the video element holds it) while app.js switches back to Camera 1.
+    ctx.fillStyle = '#666'; ctx.textAlign = 'center'; ctx.font = `${h * 0.05}px "Segoe UI", Arial`;
+    ctx.fillText(cam2.ready || cam2.name ? 'Waiting for Camera 2...' : 'Camera 2 is not connected', x + w / 2, y + h / 2); ctx.textAlign = 'left';
+    return;
+  }
+  const fill = cam2.fit === 'fill', k = fill ? Math.max(w / vw, h / vh) : Math.min(w / vw, h / vh);
+  if (fill) { const sw = w / k, sh = h / k; ctx.drawImage(cam2Video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, x, y, w, h); }
+  else ctx.drawImage(cam2Video, x + (w - vw * k) / 2, y + (h - vh * k) / 2, vw * k, vh * k);
+}
+
 let nextId = 1;
-const isBase = (t) => t === 'camera' || t === 'screen' || t === 'tech' || t === 'media' || t === 'web';
-const isPlainBase = (t) => t === 'camera' || t === 'screen'; // the two live pictures: the camera, or a captured screen/window
+const isBase = (t) => t === 'camera' || t === 'camera2' || t === 'screen' || t === 'tech' || t === 'media' || t === 'web';
+const isPlainBase = (t) => t === 'camera' || t === 'camera2' || t === 'screen'; // the live pictures: the camera, Camera 2 (optional), or a captured screen/window
 const rank = (it) => (isBase(it.type) ? 0 : 1);
 const clone = (x) => JSON.parse(JSON.stringify(x));
 let onSceneChange = () => {}; // app.js replaces this
@@ -276,6 +293,8 @@ function drawItem(ctx, it, alpha, dy, e) {
       ctx.font = `${it.h * 0.06}px "Segoe UI", Arial`;
       ctx.fillText('No camera', it.x + it.w / 2, it.y + it.h / 2); ctx.textAlign = 'left';
     }
+  } else if (it.type === 'camera2') {
+    drawCam2Picture(ctx, it.x, it.y, it.w, it.h);
   } else if (it.type === 'screen') {
     drawScreenPicture(ctx, it.x, it.y, it.w, it.h);
   } else if (it.type === 'tech') {

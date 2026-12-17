@@ -5,6 +5,7 @@ const ytModule = require('./yt');
 const sermonModule = require('./sermon');
 const remoteModule = require('./remote');
 const camshareModule = require('./camshare');
+const phonecamModule = require('./phonecam');
 const biblesModule = require('./bibles');
 const slidedeck = require('./slidedeck');
 const { spawn, execFile } = require('child_process');
@@ -850,6 +851,20 @@ const camshare = camshareModule.create({
   status: async () => (await askScreen('camshare:status', {}, 800)) || { camera: false },
 });
 ipcMain.on('camshare:frame', (e, dataUrl) => { const m = /^data:image\/jpeg;base64,(.+)$/.exec(String(dataUrl || '')); if (m) camshare.push(Buffer.from(m[1], 'base64')); });
+// Camera 2 as a phone (optional, off unless switched on in Settings > Camera & sound): a small HTTPS server and the hand-shake relay for the phone's picture.
+// Nothing here runs until the screen asks (phonecam:start), and it stops again when Camera 2 is switched off.
+const phonecam = phonecamModule.create({
+  log: (t) => send('ffmpeg:log', t),
+  dataDir: app.getPath('userData'),
+  offer: (sdp) => askScreen('phonecam:offer', { sdp }, 15000),
+  bye: () => send('phonecam:bye', {}),
+});
+ipcMain.handle('phonecam:start', () => phonecam.start());
+ipcMain.handle('phonecam:stop', () => { phonecam.stop(); return true; });
+ipcMain.handle('phonecam:info', () => phonecam.info());
+ipcMain.on('phonecam:onair', (e, v) => phonecam.setOnAir(v));
+ipcMain.handle('phonecam:nextHost', () => phonecam.nextHost());
+ipcMain.handle('phonecam:reset', () => { phonecam.resetToken(); return phonecam.info(); });
 ipcMain.on('remote:setPin', (e, pin) => remote.setPin(pin));
 ipcMain.handle('remote:address', () => remote.address());
 ipcMain.handle('app:name', () => APP_NAME);
@@ -924,4 +939,4 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', killFfmpeg);
+app.on('before-quit', () => { try { phonecam.stop(); } catch (e) { /* ignore */ } killFfmpeg(); });

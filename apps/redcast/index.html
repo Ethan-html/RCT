@@ -46,7 +46,7 @@
     <button id="btnClear">CLEAR ALL</button>
     <button id="btnDisplay" class="disp"><span>EXTERNAL</span><small id="dispNow">Off</small></button>
     <button id="vbStop" class="vidstop" hidden title="Stop the video that is playing">&#9632; STOP VIDEO</button>
-    <div class="picsrc" id="picSrcBox"><div class="small">Picture to Preview</div><div class="seg" id="picSeg"><button data-p="camera" class="on">Camera</button><button data-p="screen">Screen</button></div></div>
+    <div class="picsrc" id="picSrcBox"><div class="small">Picture to Preview</div><div class="seg" id="picSeg"><button data-p="camera" class="on">Camera</button><button data-p="camera2" id="picCam2" title="Camera 2" hidden>Cam 2</button><button data-p="screen">Screen</button></div></div>
     <div class="spacer"></div>
     <button id="btnStream" class="stream">START STREAM</button>
     <div id="streamStatus">Not streaming</div>
@@ -382,6 +382,23 @@
           <input type="range" id="gainRange" min="-20" max="30" step="0.5" value="0">
           <div class="row"><button id="btnGainReset">Reset to 0 dB</button><button id="btnSmart" class="primary">Smart set (listen 8 seconds)</button></div>
           <div class="small" id="smartInfo">Smart set listens while the speaker talks normally, picks one gain and keeps it. It never changes by itself afterwards.</div>
+        </div>
+        <div class="card" id="cam2Card">
+          <h3>Camera 2 (optional)</h3>
+          <label class="switch"><input type="checkbox" id="cam2Enable"><span class="track" aria-hidden="true"></span><span class="swtext"><b>Use a second camera</b></span></label>
+          <div class="small" id="cam2OffNote">Off. Most services only need one camera. Turn this on to add a Camera 2 button on the Show page, using another camera on this PC or a phone.</div>
+          <div id="cam2Body" hidden>
+            <label>Camera 2 is</label>
+            <select id="cam2Source"><option value="pc">A camera on this PC</option><option value="phone">A phone (scan a code)</option></select>
+            <label class="c2pc">Which camera</label>
+            <select id="cam2Sel" class="c2pc"></select>
+            <div class="row c2ph"><button id="btnCam2Pair" class="primary">Connect a phone...</button><button id="btnCam2Forget">Forget this phone</button></div>
+            <div class="small c2ph">The phone sends only its picture. The sound still comes from the main camera or microphone. Keep the phone plugged in, on the same Wi-Fi, with the page open.</div>
+            <div class="status" id="cam2Info">Camera 2 is not running</div>
+            <label>If the picture is not 16:9</label>
+            <select id="cam2Fit"><option value="fit">Fit it inside (black bars)</option><option value="fill">Fill the screen (cuts the edges)</option></select>
+            <div class="row"><button id="btnCam2Preview">Show in Preview</button></div>
+          </div>
         </div>
         <div class="card" id="capCard">
           <h3>Screen capture</h3>

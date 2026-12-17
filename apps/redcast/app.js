@@ -40,7 +40,7 @@ function showModal(title, html, buttons, wide) {
 function closeModal() { $('modal').hidden = true; }
 
 // ---------- saved settings ----------
-const SAVE_IDS = ['destMode', 'url', 'key', 'encoder', 'bitrate', 'fps', 'outMode', 'testClock', 'ytTitle', 'ytDesc', 'ytPrivacy', 'ytLatency', 'ytDvr', 'bibleFollow', 'endTv', 'endStream', 'cLoop', 'qAuto', 'capEnable'];
+const SAVE_IDS = ['destMode', 'url', 'key', 'encoder', 'bitrate', 'fps', 'outMode', 'testClock', 'ytTitle', 'ytDesc', 'ytPrivacy', 'ytLatency', 'ytDvr', 'bibleFollow', 'endTv', 'endStream', 'cLoop', 'qAuto', 'capEnable', 'cam2Enable'];
 function readStore(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (e) { return fallback; } }
 const saved = readStore('settings', {});
 SAVE_IDS.forEach((id) => {
@@ -58,7 +58,7 @@ document.addEventListener('change', saveSettings);
 document.addEventListener('input', saveSettings);
 
 // Camera & sound settings: changes work right away, but they are only remembered after the Save button on that page.
-const CAM_DEFAULTS = { cam: saved.cam || '', aud: saved.aud === undefined ? '' : saved.aud, gain: 0, delay: 0, vidAudio: saved.vidAudio || 'video', vidSpeakers: false, spk: '', spkVol: 100, gate: false, gateDb: -45, capSource: null, capFit: 'fit', cropLock: false, crop: { l: 0, t: 0, r: 0, b: 0 } };
+const CAM_DEFAULTS = { cam: saved.cam || '', aud: saved.aud === undefined ? '' : saved.aud, gain: 0, delay: 0, vidAudio: saved.vidAudio || 'video', vidSpeakers: false, spk: '', spkVol: 100, gate: false, gateDb: -45, capSource: null, capFit: 'fit', cam2Source: 'pc', cam2Dev: '', cam2Fit: 'fit', cropLock: false, crop: { l: 0, t: 0, r: 0, b: 0 } };
 const camPrefs = Object.assign({}, CAM_DEFAULTS, readStore('camPrefs', {})); // what is saved
 const camDraft = JSON.parse(JSON.stringify(camPrefs));                       // what is on the page now
 const camKeys = Object.keys(CAM_DEFAULTS);
@@ -112,6 +112,7 @@ async function refreshDevices() {
   if (camDraft.cam && [...cam.options].some((o) => o.value === camDraft.cam)) cam.value = camDraft.cam;
   if ([...aud.options].some((o) => o.value === camDraft.aud)) aud.value = camDraft.aud;
   if ([...spk.options].some((o) => o.value === camDraft.spk)) spk.value = camDraft.spk;
+  try { fillCam2Devices(devs); } catch (e) { /* Camera 2 is optional */ }
   log(`Found ${cam.length} camera(s) and ${aud.length - 1} audio input(s).`);
 }
 $('btnRefresh').onclick = refreshDevices;
@@ -644,7 +645,7 @@ $('btnCapPreview').onclick = () => pickPicture('screen');
 // Settings > Camera & sound > Screen capture on/off. Off = no capture, its settings are hidden and the Camera / Screen switch on the Show page is gone.
 function applyCapEnabled(first) {
   const on = $('capEnable').checked;
-  $('capBody').hidden = !on; $('capOffNote').hidden = on; $('picSrcBox').hidden = !on;
+  $('capBody').hidden = !on; $('capOffNote').hidden = on; syncPicSrc();
   if (on) { if (!first) restoreCapture(); return; }
   stopScreenCapture();
   const pb = preview.items.find((i) => isBase(i.type));
@@ -653,7 +654,11 @@ function applyCapEnabled(first) {
   if (lb && lb.type === 'screen') setLiveBase('camera', null, true, true);
 }
 $('capEnable').addEventListener('change', () => { applyCapEnabled(false); try { saveSettings(); } catch (e) { /* ignore */ } });
-async function pickPicture(type) { // puts the camera or the screen in Preview (SEND then puts it on the Output)
+async function pickPicture(type) { // puts the camera, Camera 2 or the screen in Preview (SEND then puts it on the Output)
+  if (type === 'camera2' && !cam2.ready) {
+    showModal('Camera 2 is not connected', '<p>' + (cam2Source() === 'phone' ? 'The phone is not sending a picture yet. Open Settings > Camera & sound to connect it.' : 'Camera 2 is not running. Open Settings > Camera & sound to choose it.') + '</p>', [{ label: 'Cancel', cls: 'ghost' }, { label: 'Open Settings', cls: 'primary', onClick: () => openSettings('cam') }]);
+    return;
+  }
   if (type === 'screen' && !screenCap.ready) {
     await restoreCapture();
     if (!screenCap.ready) {
@@ -662,7 +667,7 @@ async function pickPicture(type) { // puts the camera or the screen in Preview (
     }
   }
   setPreviewBase(type);
-  log('Preview picture: ' + (type === 'screen' ? 'screen' : 'camera'));
+  log('Preview picture: ' + (type === 'screen' ? 'screen' : type === 'camera2' ? 'camera 2' : 'camera'));
 }
 document.querySelectorAll('#picSeg button').forEach((b) => { b.onclick = () => pickPicture(b.dataset.p); });
 function syncPicSeg() {
@@ -670,6 +675,193 @@ function syncPicSeg() {
   document.querySelectorAll('#picSeg button').forEach((b) => b.classList.toggle('on', !!pbase && b.dataset.p === pbase.type));
 }
 $('capFit').onchange = () => { camDraft.capFit = $('capFit').value; screenCap.fit = camDraft.capFit; updateSaveBar(); };
+
+// ----- Camera 2 (optional): another camera on this PC, or a phone, as a second picture -----
+// Off unless switched on in Settings > Camera & sound. While it is off nothing here runs: no second camera is opened, no phone server is started,
+// and the Camera 2 button is not on the Show page. It is a plain picture for Preview and the Output (like Camera and Screen); the sound is never taken from it.
+let cam2Stream = null, cam2Pc = null, cam2Seq = 0, cam2Phone = null, cam2Retry = null, cam2Fallback = null, cam2Starting = false;
+const cam2On = () => $('cam2Enable').checked;
+const cam2Source = () => (camDraft.cam2Source === 'phone' ? 'phone' : 'pc');
+function syncPicSrc() { // the Show page's "Picture to Preview" box: only the pictures that are switched on get a button
+  const cap = $('capEnable').checked, c2 = cam2On();
+  $('picSrcBox').hidden = !(cap || c2);
+  const sb = document.querySelector('#picSeg [data-p="screen"]'); if (sb) sb.hidden = !cap;
+  $('picCam2').hidden = !c2;
+}
+function cam2Text() {
+  if (!cam2On()) return ['', ''];
+  const phone = cam2Source() === 'phone';
+  if (cam2.ready) return [phone ? 'Phone connected: Camera 2 is live.' : `Camera 2 is live: ${cam2.name}`, 'good'];
+  if (cam2Starting) return ['Starting Camera 2...', 'warn'];
+  if (cam2.lostAt) return [phone ? 'The phone stopped sending. Check that its page is open and the screen is on. Redcast will pick it up again by itself.' : 'Camera 2 stopped. Redcast is trying to reconnect by itself.', 'warn'];
+  if (phone) return [cam2Phone && cam2Phone.ok === false ? 'Could not start the phone link: ' + cam2Phone.error : 'Waiting for the phone. Press Connect a phone and scan the code.', cam2Phone && cam2Phone.ok === false ? 'bad' : ''];
+  return [$('cam2Sel').value ? 'Camera 2 is not running' : 'No other camera found on this PC', $('cam2Sel').value ? '' : 'warn'];
+}
+function updateCam2UI() {
+  const [t, c] = cam2Text();
+  if ($('cam2Info')) setStatus('cam2Info', t || 'Camera 2 is off', c);
+  const pi = $('cam2PairInfo'); if (pi) { pi.textContent = cam2.ready ? 'Connected. You can press Done.' : (cam2.lostAt ? 'The phone stopped sending...' : 'Waiting for the phone...'); pi.className = 'status ' + (cam2.ready ? 'good' : ''); }
+  $('btnCam2Preview').disabled = !cam2.ready;
+  const phone = cam2Source() === 'phone';
+  document.querySelectorAll('#cam2Body .c2pc').forEach((e) => { e.hidden = phone; }); document.querySelectorAll('#cam2Body .c2ph').forEach((e) => { e.hidden = !phone; });
+}
+function cam2Mark(ready) { // ready = pictures are arriving. When Camera 2 is on the Output and drops for 5 seconds, the Output goes back to Camera 1 by itself.
+  if (ready === cam2.ready) return;
+  cam2.ready = ready;
+  if (ready) { cam2.lostAt = 0; clearTimeout(cam2Fallback); cam2Fallback = null; log('Camera 2 is live' + (cam2.name ? ': ' + cam2.name : '')); }
+  else {
+    cam2.lostAt = Date.now(); log('Camera 2 stopped sending pictures');
+    const lb = liveBaseItem();
+    if (lb && lb.type === 'camera2' && !cam2Fallback) cam2Fallback = setTimeout(() => {
+      cam2Fallback = null; const b = liveBaseItem();
+      if (!cam2.ready && b && b.type === 'camera2') { setLiveBase('camera', null, true, true); banner('Camera 2 was lost, so the Output faded back to Camera 1. Press SEND again when Camera 2 is back.'); }
+    }, 600);
+  }
+  updateCam2UI(); onSceneChange();
+}
+{ // the pictures are only believed while new frames really arrive (a connection can look fine while the phone page is asleep, and a stream's clock keeps running with no frames)
+  let lastFrame = 0;
+  const onFrame = () => { lastFrame = performance.now(); cam2Video.requestVideoFrameCallback(onFrame); };
+  cam2Video.requestVideoFrameCallback(onFrame);
+  setInterval(() => {
+    if (!cam2On() || document.hidden) return;
+    const age = performance.now() - lastFrame;
+    if (!cam2.ready) { if (age < 500 && cam2Video.videoWidth && cam2Video.srcObject) cam2Mark(true); }
+    else if (age > 1200) cam2Mark(false); // no new picture for 1.2 seconds
+  }, 250);
+}
+{ // The other way round: Camera 1 is on the Output, its picture is lost for 4 seconds and Camera 2 is live, so the Output fades to Camera 2.
+  let since = 0, seen = false; // seen: Camera 1 has really been live this time (so a slow start-up never counts as lost)
+  setInterval(() => {
+    if (videoReady) seen = true;
+    if (!cam2On() || !cam2.ready) { since = 0; return; }
+    const b = liveBaseItem(), c1Down = seen && !videoReady && (camLost || camRefreshing);
+    if (!(b && b.type === 'camera' && c1Down)) { since = 0; return; }
+    if (!since) since = Date.now();
+    if (Date.now() - since > 4000) { since = 0; setLiveBase('camera2', null, true, true); banner('Camera 1 was lost, so the Output faded to Camera 2. Press SEND to go back to Camera 1 when it returns.'); }
+  }, 500);
+}
+let cam2AirSent = null;
+function cam2NotifyAir() { // tells the phone whether Camera 2 is on the Output right now (its LIVE light follows this)
+  const b = liveBaseItem(), on = !!(b && b.type === 'camera2' && cam2On());
+  if (on !== cam2AirSent) { cam2AirSent = on; try { window.api.phonecamOnAir(on); } catch (e) { /* ignore */ } }
+}
+setInterval(cam2NotifyAir, 400);
+function closeCam2Pc() { if (cam2Pc) { try { cam2Pc.onconnectionstatechange = null; cam2Pc.ontrack = null; cam2Pc.close(); } catch (e) { /* ignore */ } cam2Pc = null; } }
+function stopCam2Picture() {
+  clearTimeout(cam2Retry); cam2Retry = null; cam2Seq++;
+  closeCam2Pc();
+  if (cam2Stream) cam2Stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+  cam2Stream = null; cam2Video.srcObject = null; cam2.ready = false; cam2.lostAt = 0; cam2.name = '';
+}
+async function stopCam2() {
+  stopCam2Picture();
+  if (cam2Phone) { try { await window.api.phonecamStop(); } catch (e) { /* ignore */ } } // the phone server was only started if a phone was ever chosen this time
+  cam2Phone = null; updateCam2UI(); onSceneChange();
+}
+async function startCam2Pc(quiet) { // a second camera on this PC
+  const id = $('cam2Sel').value, my = ++cam2Seq;
+  if (cam2Starting) return; cam2Starting = true;
+  try {
+    stopCam2Picture(); cam2Seq = my;
+    if (!id) { updateCam2UI(); return; }
+    if (id === $('camSel').value) { cam2Phone = null; setStatus('cam2Info', 'That is the main camera. Pick a different one for Camera 2.', 'bad'); return; }
+    try {
+      cam2Stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: id }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } });
+    } catch (e) {
+      if (!quiet) banner('Could not open Camera 2: ' + e.message);
+      setStatus('cam2Info', 'Could not open that camera: ' + e.message + '. Another program may be using it.', 'bad');
+      clearTimeout(cam2Retry); cam2Retry = setTimeout(() => { if (cam2On() && cam2Source() === 'pc' && !cam2.ready) startCam2Pc(true); }, 6000);
+      return;
+    }
+    if (my !== cam2Seq) { cam2Stream.getTracks().forEach((t) => t.stop()); cam2Stream = null; return; }
+    const tr = cam2Stream.getVideoTracks()[0]; cam2.name = tr.label || 'second camera';
+    tr.onended = () => { if (cam2Stream && cam2On()) { cam2Mark(false); clearTimeout(cam2Retry); cam2Retry = setTimeout(() => { if (cam2On() && cam2Source() === 'pc') startCam2Pc(true); }, 4000); } };
+    cam2Video.srcObject = cam2Stream; try { await cam2Video.play(); } catch (e) { /* the first picture arrives anyway */ }
+  } finally { cam2Starting = false; updateCam2UI(); }
+}
+async function startCam2Phone() { // a phone: start the secure link, then wait for the phone to call in
+  stopCam2Picture();
+  const r = await window.api.phonecamStart().catch((e) => ({ ok: false, error: e.message }));
+  cam2Phone = r; if (!r.ok) log('Phone camera: ' + r.error);
+  updateCam2UI();
+}
+async function startCam2() {
+  if (!cam2On()) return;
+  cam2.fit = camDraft.cam2Fit || 'fit';
+  if (cam2Source() === 'phone') await startCam2Phone(); else { if (cam2Phone) { try { await window.api.phonecamStop(); } catch (e) { /* ignore */ } } cam2Phone = null; await startCam2Pc(false); }
+  updateCam2UI();
+}
+// The phone calls in: its offer comes from the main process; the answer goes back the same way.
+async function cam2Answer(sdp) {
+  const my = ++cam2Seq;
+  if (cam2Stream) { cam2Stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); cam2Stream = null; }
+  closeCam2Pc();
+  const pc = new RTCPeerConnection({ iceServers: [] }); cam2Pc = pc;
+  pc.ontrack = (ev) => { if (pc !== cam2Pc) return; const ms = ev.streams && ev.streams[0] ? ev.streams[0] : new MediaStream([ev.track]); cam2Video.srcObject = ms; cam2.name = 'phone'; cam2Video.play().catch(() => {}); };
+  pc.onconnectionstatechange = () => { if (pc !== cam2Pc) return; log('Phone camera link: ' + pc.connectionState); if (pc.connectionState === 'failed' || pc.connectionState === 'closed') cam2Mark(false); };
+  await pc.setRemoteDescription({ type: 'offer', sdp });
+  const ans = await pc.createAnswer(); await pc.setLocalDescription(ans);
+  await new Promise((res) => { if (pc.iceGatheringState === 'complete') return res(); const t = setTimeout(res, 2500); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } }); });
+  if (my !== cam2Seq || pc !== cam2Pc) return null;
+  return { sdp: pc.localDescription.sdp };
+}
+window.api.on('phonecam:offer', async (msg) => {
+  let out = null;
+  try { if (cam2On() && cam2Source() === 'phone') out = await cam2Answer(String(msg.sdp || '')); } catch (e) { log('Phone camera: ' + e.message); }
+  window.api.remoteReply(msg.id, out);
+});
+window.api.on('phonecam:bye', () => { if (cam2Source() === 'phone') { cam2Mark(false); closeCam2Pc(); if (cam2Stream) { cam2Stream.getTracks().forEach((t) => t.stop()); cam2Stream = null; } updateCam2UI(); onSceneChange(); } }); // the phone pressed Stop: that is known at once, so the fall-back starts at once
+function fillCam2Devices(devs) { // the list for "Which camera" (the main camera is left out)
+  const sel = $('cam2Sel'), keep = camDraft.cam2Dev || sel.value; sel.innerHTML = '';
+  devs.filter((d) => d.kind === 'videoinput' && d.deviceId !== $('camSel').value).forEach((d) => sel.add(new Option(d.label || 'Camera ' + (sel.length + 1), d.deviceId)));
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  if (sel.value) camDraft.cam2Dev = sel.value;
+}
+function applyCam2Enabled(first) {
+  const on = cam2On();
+  $('cam2Body').hidden = !on; $('cam2OffNote').hidden = on; syncPicSrc();
+  $('cam2Source').value = cam2Source(); $('cam2Fit').value = camDraft.cam2Fit || 'fit'; cam2.fit = camDraft.cam2Fit || 'fit';
+  if (on) { updateCam2UI(); if (!first) navigator.mediaDevices.enumerateDevices().then(fillCam2Devices).then(startCam2).catch(() => {}); return; }
+  stopCam2();
+  const pb = preview.items.find((i) => isBase(i.type));
+  if (pb && pb.type === 'camera2') setPreviewBase('camera');
+  const lb = liveBaseItem();
+  if (lb && lb.type === 'camera2') setLiveBase('camera', null, true, true);
+  clearTimeout(cam2Fallback); cam2Fallback = null;
+}
+$('cam2Enable').addEventListener('change', () => { applyCam2Enabled(false); try { saveSettings(); } catch (e) { /* ignore */ } });
+$('cam2Source').onchange = () => { camDraft.cam2Source = $('cam2Source').value; updateSaveBar(); startCam2(); };
+$('cam2Sel').onchange = () => { camDraft.cam2Dev = $('cam2Sel').value; updateSaveBar(); startCam2(); };
+$('cam2Fit').onchange = () => { camDraft.cam2Fit = $('cam2Fit').value; cam2.fit = camDraft.cam2Fit; updateSaveBar(); onSceneChange(); };
+$('btnCam2Preview').onclick = () => pickPicture('camera2');
+$('btnCam2Forget').onclick = async () => { await window.api.phonecamReset(); stopCam2Picture(); updateCam2UI(); onSceneChange(); log('Phone camera: the phone was forgotten (new code).'); };
+async function openCam2Pair() {
+  if (cam2Source() !== 'phone') { camDraft.cam2Source = 'phone'; $('cam2Source').value = 'phone'; updateSaveBar(); }
+  const r = await window.api.phonecamStart().catch((e) => ({ ok: false, error: e.message })); cam2Phone = r;
+  if (!r.ok) { updateCam2UI(); showModal('Could not start', '<p>' + esc(r.error || 'The phone link could not start.') + '</p>', [{ label: 'Close', cls: 'ghost' }]); return; }
+  if (!r.url) { showModal('No network found', '<p>This PC is not on a network. Connect it to the church Wi-Fi or cable and try again.</p>', [{ label: 'Close', cls: 'ghost' }]); return; }
+  showModal('Connect a phone as Camera 2',
+    '<div style="display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap"><div style="flex:none"><canvas id="cam2Qr" width="220" height="220" style="border-radius:8px;display:block"></canvas>' +
+    '<div class="small" id="cam2Addr" style="margin-top:6px;text-align:center"></div><button id="cam2NextAddr" style="margin-top:6px;width:100%" hidden>Wrong address? Try another</button></div>' +
+    '<ol class="small" style="margin:0;padding-left:18px;flex:1;min-width:230px;line-height:1.55"><li>Put the phone on the same Wi-Fi as this PC.</li><li>Scan this code with the phone\'s camera and open the link.</li>' +
+    '<li>The phone may say the connection is not private. That is normal: this PC made its own secure link. Tap <b>Advanced</b> (or <b>Details</b>), then <b>Continue</b> / <b>Visit this website</b>.</li>' +
+    '<li>Press <b>Start the camera</b> and allow the camera. Turn the phone sideways.</li>' +
+    '<li>If the page will not open, the code may hold the address of a different network card. Press <b>Wrong address?</b> and scan again.</li></ol></div>' +
+    '<div class="status" id="cam2PairInfo" style="margin-top:12px">Waiting for the phone...</div><div class="small" style="margin-top:6px">Anyone who can see this code can use it as a camera, so keep it to yourself. <b>Forget this phone</b> in Settings makes a new code.</div>',
+    [{ label: 'Done', cls: 'primary', onClick: () => { updateCam2UI(); } }], true);
+  const paint = (x) => {
+    const cv = $('cam2Qr'); if (!cv) return;
+    cv.getContext('2d').clearRect(0, 0, cv.width, cv.height); drawQr(cv.getContext('2d'), x.url, 0, 0, cv.width);
+    $('cam2Addr').textContent = x.host + ' (address ' + (Math.max(0, (x.ips || []).indexOf(x.host)) + 1) + ' of ' + (x.ips || []).length + ')';
+    $('cam2NextAddr').hidden = (x.ips || []).length < 2;
+  };
+  paint(r);
+  $('cam2NextAddr').onclick = async () => { const x = await window.api.phonecamNextHost().catch(() => null); if (x && x.url) paint(x); };
+  updateCam2UI();
+}
+$('btnCam2Pair').onclick = openCam2Pair;
+async function restoreCam2() { if (cam2On()) { try { fillCam2Devices(await navigator.mediaDevices.enumerateDevices()); } catch (e) { /* ignore */ } await startCam2(); } }
 
 // the crop box editor
 const cropCv = $('cropCanvas'), cctx = cropCv.getContext('2d');
@@ -1427,6 +1619,7 @@ document.addEventListener('keydown', (e) => {
 
 function describe(it) {
   if (it.type === 'camera') return 'Camera';
+  if (it.type === 'camera2') return 'Camera 2';
   if (it.type === 'screen') return 'Screen' + (screenCap.name ? ': ' + screenCap.name : '');
   if (it.type === 'tech') return 'Tech Difficulties screen';
   if (it.type === 'photo') { const c = clipById(it.clipId); return 'Photo: ' + (c ? c.name : ''); }
@@ -1447,8 +1640,8 @@ function refreshMainUI() {
   const sel = selected();
   $('btnRemoveSel').disabled = !sel || isBase(sel.type);
   syncPicSeg();
-  const pbs = preview.items.find((i) => isBase(i.type)), picOk = pbs && pbs.type === 'screen' ? screenCap.ready : videoReady;
-  $('hint').textContent = !picOk ? (pbs && pbs.type === 'screen' ? 'The screen picture is not running. Open Settings to choose a window or monitor.' : 'The camera is not running. Open Settings to choose the camera.')
+  const pbs = preview.items.find((i) => isBase(i.type)), picOk = pbs && pbs.type === 'screen' ? screenCap.ready : pbs && pbs.type === 'camera2' ? cam2.ready : videoReady;
+  $('hint').textContent = !picOk ? (pbs && pbs.type === 'screen' ? 'The screen picture is not running. Open Settings to choose a window or monitor.' : pbs && pbs.type === 'camera2' ? 'Camera 2 is not connected. Open Settings to connect it, or pick Camera.' : 'The camera is not running. Open Settings to choose the camera.')
     : differs ? 'Press SEND to put this Preview on the Output.'
       : clears ? 'Preview is blank. Press SEND to take the lower third and photo off the Output.'
       : 'Preview and Output match. Pick a verse or name to build the next look.';
@@ -3586,6 +3779,7 @@ function loadCamUI() { // puts the saved Camera & sound settings on the page
   $('gainRange').value = camDraft.gain; $('gainVal').textContent = (camDraft.gain > 0 ? '+' : '') + camDraft.gain + ' dB';
   $('vidAudio').value = camDraft.vidAudio; $('capFit').value = camDraft.capFit; $('cropLock').checked = !!camDraft.cropLock;
   camDraft.crop = cropNorm(camDraft.crop); screenCap.crop = camDraft.crop; screenCap.fit = camDraft.capFit;
+  $('cam2Source').value = cam2Source(); $('cam2Fit').value = camDraft.cam2Fit || 'fit'; cam2.fit = camDraft.cam2Fit || 'fit';
   applyMonitor(); updateCapUI(); updateSaveBar();
 }
 // The screen opens as soon as it is built; the camera, sound, screens and YouTube finish loading behind it.
@@ -3648,6 +3842,6 @@ setTimeout(startDone, 40000); // a safety net, so a slow device can never leave 
   log('Ready.');
   lap('ready');
   // Slower jobs wait until the window is up: the encoder check, the media thumbnails, and reconnecting the saved screen.
-  applyCapEnabled(true);
-  setTimeout(() => { $('btnFF').click(); releaseThumbs(); restoreCapture(); }, 600);
+  applyCapEnabled(true); applyCam2Enabled(true);
+  setTimeout(() => { $('btnFF').click(); releaseThumbs(); restoreCapture(); restoreCam2(); }, 600);
 })().catch((e) => { try { log('Startup problem: ' + e.message); } catch (e2) { /* ignore */ } startDone(); });

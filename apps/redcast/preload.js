@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const ALLOWED_EVENTS = ['metrics', 'stream:ended', 'ffmpeg:log', 'tv:state', 'tv:closed', 'rtc:signal', 'media:changed', 'web:frame', 'web:state', 'remote:snap', 'remote:call', 'camshare:want', 'camshare:status', 'recording:repaired', 'bibles:progress', 'web:deck', 'web:slide'];
+const ALLOWED_EVENTS = ['metrics', 'stream:ended', 'ffmpeg:log', 'tv:state', 'tv:closed', 'rtc:signal', 'media:changed', 'web:frame', 'web:state', 'remote:snap', 'remote:call', 'camshare:want', 'camshare:status', 'recording:repaired', 'bibles:progress', 'web:deck', 'web:slide', 'phonecam:offer', 'phonecam:bye'];
 
 contextBridge.exposeInMainWorld('api', {
   captureSources: (light) => ipcRenderer.invoke('capture:sources', !!light),
@@ -39,6 +39,12 @@ contextBridge.exposeInMainWorld('api', {
   ytEnd: (id) => ipcRenderer.invoke('yt:end', id),
   ytViewers: (id) => ipcRenderer.invoke('yt:viewers', id),
   camRelease: () => ipcRenderer.invoke('cam:release'),
+  phonecamStart: () => ipcRenderer.invoke('phonecam:start'),
+  phonecamStop: () => ipcRenderer.invoke('phonecam:stop'),
+  phonecamNextHost: () => ipcRenderer.invoke('phonecam:nextHost'),
+  phonecamOnAir: (v) => ipcRenderer.send('phonecam:onair', !!v),
+  phonecamInfo: () => ipcRenderer.invoke('phonecam:info'),
+  phonecamReset: () => ipcRenderer.invoke('phonecam:reset'),
   biblesList: () => ipcRenderer.invoke('bibles:list'),
   biblesImport: () => ipcRenderer.invoke('bibles:import'),
   biblesDownload: (id) => ipcRenderer.invoke('bibles:download', id),

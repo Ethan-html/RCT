@@ -553,17 +553,17 @@ button.primary { font-weight: 650; }
 .cards > .card { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 24px 0 28px; border-bottom: 1px solid var(--line); }
 .cards > .card:first-child { padding-top: 8px; }
 .cards > .card:last-child { border-bottom: 0; }
-.cards :is(.card, #capBody) { display: grid; grid-template-columns: 240px minmax(0, 1fr); column-gap: 28px; row-gap: 12px; align-items: start; }
-.cards :is(.card, #capBody) > * { grid-column: 1 / -1; margin-top: 0; margin-bottom: 0; }
+.cards :is(.card, #capBody, #cam2Body) { display: grid; grid-template-columns: 240px minmax(0, 1fr); column-gap: 28px; row-gap: 12px; align-items: start; }
+.cards :is(.card, #capBody, #cam2Body) > * { grid-column: 1 / -1; margin-top: 0; margin-bottom: 0; }
 .cards .card > h3 { font-size: 17px; font-weight: 650; color: var(--text); margin: 0 0 2px; }
-.cards :is(.card, #capBody) > label:not(.check) { grid-column: 1; display: flex; align-items: center; min-height: 40px; margin: 0; color: var(--text); font-size: 14px; font-weight: 500; text-transform: none; letter-spacing: 0; }
-.cards :is(.card, #capBody) > :is(input, select, textarea) { grid-column: 2; max-width: 460px; }
-.cards :is(.card, #capBody) > input[type=range] { align-self: center; }
-.cards :is(.card, #capBody) > label.check { margin: 0; }
-.cards :is(.card, #capBody) > .small { margin: 0; }
-.cards :is(.card, #capBody) > .status { margin: 0; }
-.cards :is(.card, #capBody) > .row { margin: 0; }
-.cards #capBody { grid-column: 1 / -1; }
+.cards :is(.card, #capBody, #cam2Body) > label:not(.check) { grid-column: 1; display: flex; align-items: center; min-height: 40px; margin: 0; color: var(--text); font-size: 14px; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.cards :is(.card, #capBody, #cam2Body) > :is(input, select, textarea) { grid-column: 2; max-width: 460px; }
+.cards :is(.card, #capBody, #cam2Body) > input[type=range] { align-self: center; }
+.cards :is(.card, #capBody, #cam2Body) > label.check { margin: 0; }
+.cards :is(.card, #capBody, #cam2Body) > .small { margin: 0; }
+.cards :is(.card, #capBody, #cam2Body) > .status { margin: 0; }
+.cards :is(.card, #capBody, #cam2Body) > .row { margin: 0; }
+.cards :is(#capBody, #cam2Body) { grid-column: 1 / -1; }
 .cards .card .lvl { margin: 0; }
 .savebar { max-width: 900px; }
 
@@ -624,7 +624,7 @@ button.primary { font-weight: 650; }
 .cards > .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 20px; box-shadow: none; }
 .cards > .card:first-child { padding-top: 18px; }
 .cards > .card:last-child { border-bottom: 1px solid var(--line); }
-.cards :is(.card, #capBody) { grid-template-columns: 150px minmax(0, 1fr); column-gap: 16px; row-gap: 10px; }
+.cards :is(.card, #capBody, #cam2Body) { grid-template-columns: 150px minmax(0, 1fr); column-gap: 16px; row-gap: 10px; }
 .cards .card > h3 { font-size: 16px; margin: 0 0 4px; }
 .cards .card.adv > h3 { cursor: pointer; display: flex; justify-content: space-between; align-items: center; margin: 0; }
 .cards .card.adv > h3::after { content: 'Show'; font-size: 12px; font-weight: 600; color: var(--muted); padding: 3px 10px; border: 1px solid var(--line2); border-radius: 999px; }
@@ -979,7 +979,7 @@ button.tech[data-stage="holding"] {
 .audiopane .ain .arow2 button { white-space: nowrap; padding: 0 12px; }
 
 /* Settings cards: a switch is a whole-row control. A general rule that puts form labels in the narrow left column was squeezing it into a thin box. */
-.cards :is(.card, #capBody) > label.switch:not(.check) { grid-column: 1 / -1; min-height: 52px; font-size: inherit; font-weight: inherit; display: flex; align-items: center; }
+.cards :is(.card, #capBody, #cam2Body) > label.switch:not(.check) { grid-column: 1 / -1; min-height: 52px; font-size: inherit; font-weight: inherit; display: flex; align-items: center; }
 
 /* ---- Easy button (Settings > Window layout turns it on): sits just right of the Show / External / Settings tabs and does not move them ---- */
 .tabswrap { position: relative; display: inline-flex; align-items: center; }
@@ -1002,3 +1002,6 @@ button.tech[data-stage="holding"] {
 .seg.glide > button.on, .tseg.glide button.on { background: transparent; box-shadow: none; color: var(--text); }
 .seg.glide > .gthumb { position: absolute; z-index: 0; left: 0; top: 0; border-radius: 7px; background: var(--raise2); box-shadow: inset 0 -2px 0 var(--accent); pointer-events: none; transition: transform .26s cubic-bezier(.4, 0, .2, 1), width .26s cubic-bezier(.4, 0, .2, 1), height .26s; will-change: transform; }
 @media (prefers-reduced-motion: reduce) { .seg.glide > .gthumb { transition: none; } }
+
+/* Camera 2 (optional): the parts that belong to one source (c2pc = a camera on this PC, c2ph = a phone) are hidden when the other is chosen. */
+#cam2Body [hidden] { display: none !important; }
