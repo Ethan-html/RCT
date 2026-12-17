@@ -25,6 +25,12 @@ const die = (m) => { console.error('\nERROR: ' + m + '\n'); process.exit(1); };
 const readVersion = (id) => JSON.parse(fs.readFileSync(pkgPath(id), 'utf8')).version;
 const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
+// Every version number that already has a tag for this app (redcam-v1.2.2 -> 1.2.2). Read from git, so it also sees tags that exist
+// on GitHub but whose version number never reached package.json (a release that was tagged but not saved back).
+function taggedVersions(id) {
+  try { return git('tag', '-l', `${id}-v*`).split('\n').map((t) => new RegExp(`^${id}-v(\\d+\\.\\d+\\.\\d+)$`).exec(t.trim())).filter(Boolean).map((m) => m[1]).sort(cmp); } catch (e) { return []; }
+}
+
 function bump(v, how) {
   if (SEMVER.test(how)) return how;
   if (how === 'same') return v;
@@ -111,14 +117,18 @@ async function main() {
   if (min && !SEMVER.test(min)) die(`"${min}" is not a version like 0.2.0.`);
 
   const old = readVersion(id);
-  const next = bump(old, how);
-  if (how !== 'same' && cmp(next, old) <= 0) die(`${next} is not higher than the current ${old}.`);
+  const tagged = taggedVersions(id), newest = tagged.length ? tagged[tagged.length - 1] : null;
+  // If GitHub already has a newer tag than package.json says, carry on from that tag instead of colliding with it.
+  const base = (newest && cmp(newest, old) > 0 && how !== 'same' && !SEMVER.test(how)) ? newest : old;
+  if (base !== old) console.log(`\nNOTE: the newest ${id} tag on GitHub is ${id}-v${newest}, but package.json says ${old}. Carrying on from ${newest}.`);
+  const next = bump(base, how);
+  if (how !== 'same' && cmp(next, base) <= 0) die(`${next} is not higher than the current ${base}.`);
   const tag = `${id}-v${next}`;
   const useGit = !flag('--no-git');
+  if (tagged.includes(next)) die(`The tag ${tag} already exists. Pick a bigger change (minor / major) or type a higher number like ${bump(newest || next, 'patch')}.`);
 
   if (useGit) {
     try { git('rev-parse', '--is-inside-work-tree'); } catch (e) { die('This is not a git repo. Run this from your cloned RCT folder.'); }
-    if (git('tag', '-l', tag)) die(`The tag ${tag} already exists.`);
     const dirty = git('status', '--porcelain').split('\n').filter(Boolean);
     if (dirty.length) die('You have unsaved changes:\n  ' + dirty.join('\n  ') + '\n\nCommit them first (so they go into this release), then run this again.');
   }

@@ -117,7 +117,7 @@ jobs:
           git add $FILES
           git diff --cached --quiet || git commit -m "Release $TAG"
           git tag "$TAG"
-          git push origin HEAD "$TAG"
+          git push --atomic origin HEAD "$TAG"   # all or nothing: a rejected branch push must not leave the tag behind on its own
 
       - name: Find the file to upload
         id: asset
