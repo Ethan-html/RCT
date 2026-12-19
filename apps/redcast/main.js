@@ -1,5 +1,5 @@
 // Main process. The app's name lives in package.json ("productName"): change it there and it changes everywhere.
-const { app, BrowserWindow, ipcMain, screen, session, shell, safeStorage, dialog, protocol, net, nativeImage, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, shell, safeStorage, dialog, protocol, net, nativeImage, desktopCapturer, powerMonitor } = require('electron');
 const { pathToFileURL } = require('url');
 const ytModule = require('./yt');
 const sermonModule = require('./sermon');
@@ -37,6 +37,7 @@ const tvWins = new Map(); // one external window per monitor: display id -> wind
 let ff = null; // running ffmpeg process
 let ffLogStream = null;
 let sessionLogPath = null;
+let eventLogPath = null; // events.log: every line of Redcast's own log (camera lost, froze, reconnected...) with the time, so a problem can be read afterwards
 let logDir = null;
 let recDir = null;
 let recoveredFromCrash = false;
@@ -650,12 +651,14 @@ setInterval(() => {
   });
 }, 1000);
 
+function eventLog(t) { if (eventLogPath) fs.appendFile(eventLogPath, new Date().toISOString() + '  ' + t + '\n', () => {}); }
+ipcMain.on('log:line', (e, t) => eventLog(String(t)));
 ipcMain.on('log:row', (e, r) => {
   if (!sessionLogPath) return;
   const row = [
     new Date().toISOString(), r.elapsed, lastCpu,
     ffStats.fps, ffStats.speed, ffStats.drop, ffStats.bitrate, ffStats.frame,
-    r.renderFps, r.longFrames, r.camFps, r.camDropped, r.audioDb,
+    r.renderFps, r.longFrames, r.camFps, r.camDropped, r.audioDb, r.camTrack,
   ].join(',');
   fs.appendFile(sessionLogPath, row + '\n', () => {});
 });
@@ -926,8 +929,16 @@ app.whenReady().then(() => {
   recDir = path.join(app.getPath('videos'), APP_NAME);
   fs.mkdirSync(recDir, { recursive: true });
   sessionLogPath = path.join(logDir, `session-${stamp()}.csv`);
+  eventLogPath = path.join(logDir, sessionLogPath.replace(/^.*session-/, 'events-').replace(/\.csv$/, '.log'));
+  eventLog('Redcast started');
+  // Things that can take the camera away without Redcast doing anything: a Chromium helper crashing, the PC sleeping, locking or turning the screen off.
+  try {
+    app.on('child-process-gone', (e, d) => eventLog(`PROCESS GONE: ${d.type} ${d.name || ''} reason=${d.reason} exit=${d.exitCode}`));
+    app.on('render-process-gone', (e, wc, d) => eventLog(`RENDERER GONE: reason=${d.reason} exit=${d.exitCode}`));
+    ['suspend', 'resume', 'lock-screen', 'unlock-screen', 'on-ac', 'on-battery'].forEach((n) => powerMonitor.on(n, () => eventLog('POWER: ' + n)));
+  } catch (e) { /* only a help for finding problems */ }
   fs.writeFileSync(sessionLogPath,
-    'time,streamSeconds,wholePcCpuPct,ffmpegFps,ffmpegSpeed,ffmpegDropped,ffmpegKbps,ffmpegFrames,renderFps,longFrames,cameraFps,cameraFrameGaps,audioDb\n');
+    'time,streamSeconds,wholePcCpuPct,ffmpegFps,ffmpegSpeed,ffmpegDropped,ffmpegKbps,ffmpegFrames,renderFps,longFrames,cameraFps,cameraFrameGaps,audioDb,cameraTrack\n');
   yt = ytModule.create({ shell, safeStorage, userDataDir: app.getPath('userData') });
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(true));
   session.defaultSession.setDisplayMediaRequestHandler(async (request, cb) => {

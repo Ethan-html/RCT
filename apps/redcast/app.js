@@ -7,6 +7,7 @@ const lctx = liveCanvas.getContext('2d');
 
 // ---------- small helpers ----------
 function log(msg) {
+  try { window.api.logLine(msg); } catch (e) { /* the on-screen log still works */ }
   const el = $('log');
   el.textContent += `[${new Date().toLocaleTimeString()}] ${msg}\n`;
   if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-15000);
@@ -161,7 +162,7 @@ async function refreshCamera(why) {
     const gap = now - lastCamT, still = now - lastCTChange;
     if (gap < 1500) { tries = 0; return; }
     if (gap < 2000 || still < 2000) return;
-    if (Date.now() - lastAuto < 15000 || tries >= 5) return;            // not more often than every 15 s, and not forever
+    if (Date.now() - lastAuto < Math.min(15000 * Math.max(1, tries), 60000)) return; // 15 s apart, slowing to once a minute, but it never gives up
     lastAuto = Date.now(); tries++;
     const vt = camStream && camStream.getVideoTracks()[0];
     log(`Camera froze for ${(gap / 1000).toFixed(1)} s (track: ${vt ? vt.readyState + (vt.muted ? ', muted' : '') : 'none'}). Reconnecting by itself (try ${tries}).`);
@@ -194,14 +195,39 @@ function camLostNow() {
   banner('Camera lost. Redcast is trying to reconnect by itself. Check the capture card cable if this stays.');
   if (!camRecoverTimer) camRecoverTimer = setInterval(() => { if (!camLost) { clearInterval(camRecoverTimer); camRecoverTimer = null; return; } if (!camStarting) startCamera(true); }, 4000);
 }
-navigator.mediaDevices.addEventListener('devicechange', () => { if (camLost && !camStarting) startCamera(true); });
+navigator.mediaDevices.addEventListener('devicechange', () => {
+  navigator.mediaDevices.enumerateDevices().then((d) => log('DEVICES CHANGED: ' + d.filter((x) => x.kind !== 'audiooutput').map((x) => x.kind.replace('input', '') + ':' + (x.label || '?')).join(' | '))).catch(() => {});
+  if (camLost && !camStarting) startCamera(true);
+});
+document.addEventListener('visibilitychange', () => log('Window ' + (document.hidden ? 'hidden (minimised or covered)' : 'visible again')));
 
-async function startCamera(quiet) {
-  if (camStarting) return;
-  camStarting = true;
-  try { await startCameraNow(quiet === true); } finally { camStarting = false; }
+// A camera that is in a bad state (a USB hiccup, a driver that is stuck) can leave getUserMedia waiting for ever, with no error.
+// Without a time limit the "starting" flag stayed on, and every later try (the 4 second retry, Start camera, Refresh camera, picking another camera)
+// quietly did nothing until Redcast was closed. Now every open has a time limit, a late answer is thrown away, and a start that is somehow
+// still stuck after 25 seconds is abandoned so the next try can go ahead.
+let camGen = 0, camStartBegan = 0, camTimeouts = 0;
+function gumTimed(constraints, ms, what) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const t = setTimeout(() => { done = true; const e = new Error((what || 'The camera') + ' did not answer'); e.name = 'TimeoutError'; reject(e); }, ms);
+    navigator.mediaDevices.getUserMedia(constraints).then((st) => {
+      if (done) { st.getTracks().forEach((x) => x.stop()); return; } // it answered after we gave up: let it go
+      done = true; clearTimeout(t); resolve(st);
+    }, (e) => { if (done) return; done = true; clearTimeout(t); reject(e); });
+  });
 }
-async function startCameraNow(quiet) {
+const playTimed = (v, ms) => Promise.race([v.play(), sleep(ms)]).catch(() => {});
+async function startCamera(quiet) {
+  if (camStarting) {
+    if (Date.now() - camStartBegan < 25000) return; // a start really is in progress
+    log(`Camera start was stuck for ${Math.round((Date.now() - camStartBegan) / 1000)} s. Abandoning it and trying again.`);
+  }
+  const my = ++camGen; camStarting = true; camStartBegan = Date.now();
+  try { await startCameraNow(quiet === true, my); }
+  catch (e) { log('Camera start failed: ' + e.message); }
+  finally { if (my === camGen) camStarting = false; }
+}
+async function startCameraNow(quiet, gen) {
   stopCamera();
   const camId = $('camSel').value, audId = $('audSel').value, fps = Number($('fps').value);
   camDraft.cam = camId; camDraft.aud = audId;
@@ -213,24 +239,36 @@ async function startCameraNow(quiet) {
     audio: audId ? { deviceId: { exact: audId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, sampleRate: 48000 } : false,
   };
   try {
-    try { camStream = await navigator.mediaDevices.getUserMedia(want); }
+    const gumAt = Date.now(); log(`Opening camera (${camId.slice(0, 8)}...)`);
+    try { camStream = await gumTimed(want, 7000, 'The camera'); log(`Camera opened in ${Date.now() - gumAt} ms`); }
     catch (e1) { // busy: ask Redcam to let go once more and try again
       if (e1 && e1.name !== 'NotReadableError') throw e1;
       try { await window.api.camRelease(); } catch (e2) { /* ignore */ }
       await sleep(1500);
-      camStream = await navigator.mediaDevices.getUserMedia(want);
+      camStream = await gumTimed(want, 7000, 'The camera');
     }
+    if (gen !== camGen) { camStream.getTracks().forEach((t) => t.stop()); camStream = null; return; } // a newer start took over
+    camTimeouts = 0;
   } catch (e) {
+    if (gen !== camGen) return;
+    if (e && e.name === 'TimeoutError') {
+      log(`Camera did not answer (${++camTimeouts} in a row).`);
+      if (camTimeouts === 3) banner('The camera is not answering. Unplug the capture card or camera USB cable, plug it back in, and Redcast will pick it up by itself.');
+    }
     if (quiet) { setStatus('camInfo', 'Camera lost. Reconnecting...', 'warn'); return; }
     setStatus('camInfo', 'Could not open camera: ' + e.message, 'bad');
     banner('Could not open the camera. Close any other program using it (XSplit, OBS, Camera app), then try again in Settings.');
     return;
   }
   video.srcObject = camStream;
-  await video.play();
+  await playTimed(video, 5000);
+  if (gen !== camGen) return;
   const vt = camStream.getVideoTracks()[0];
   const s = vt.getSettings();
-  vt.onended = () => { camLostNow(); };
+  vt.onended = () => { log(`CAMERA TRACK ENDED (${vt.label}, window ${document.hidden ? 'hidden' : 'visible'})`); camLostNow(); };
+  vt.onmute = () => log('CAMERA TRACK MUTED (the device stopped sending pictures)');
+  vt.onunmute = () => log('Camera track unmuted');
+  if (camStream.getAudioTracks()[0]) { const at = camStream.getAudioTracks()[0]; at.onended = () => log(`AUDIO TRACK ENDED (${at.label})`); at.onmute = () => log('AUDIO TRACK MUTED'); at.onunmute = () => log('Audio track unmuted'); }
   if (camLost) { camLost = false; log('Camera reconnected'); if (!$('banner').hidden && /^Camera lost/.test($('bannerText').textContent)) $('banner').hidden = true; }
   audioTrack = camStream.getAudioTracks()[0] || null;
   videoReady = true;
@@ -766,8 +804,11 @@ async function startCam2Pc(quiet) { // a second camera on this PC
     stopCam2Picture(); cam2Seq = my;
     if (!id) { updateCam2UI(); return; }
     if (id === $('camSel').value) { cam2Phone = null; setStatus('cam2Info', 'That is the main camera. Pick a different one for Camera 2.', 'bad'); return; }
+    for (let w = 0; camStarting && w < 60; w++) await sleep(250); // never open two cameras at the same moment: that is when a USB camera is most likely to stall
+    if (my !== cam2Seq) return;
     try {
-      cam2Stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: id }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } });
+      // 720p is plenty for a second picture, and two 1080p cameras on one USB port can run out of bandwidth and make the first camera cut out
+      cam2Stream = await gumTimed({ audio: false, video: { deviceId: { exact: id }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } }, 7000, 'Camera 2');
     } catch (e) {
       if (!quiet) banner('Could not open Camera 2: ' + e.message);
       setStatus('cam2Info', 'Could not open that camera: ' + e.message + '. Another program may be using it.', 'bad');
@@ -777,7 +818,7 @@ async function startCam2Pc(quiet) { // a second camera on this PC
     if (my !== cam2Seq) { cam2Stream.getTracks().forEach((t) => t.stop()); cam2Stream = null; return; }
     const tr = cam2Stream.getVideoTracks()[0]; cam2.name = tr.label || 'second camera';
     tr.onended = () => { if (cam2Stream && cam2On()) { cam2Mark(false); clearTimeout(cam2Retry); cam2Retry = setTimeout(() => { if (cam2On() && cam2Source() === 'pc') startCam2Pc(true); }, 4000); } };
-    cam2Video.srcObject = cam2Stream; try { await cam2Video.play(); } catch (e) { /* the first picture arrives anyway */ }
+    cam2Video.srcObject = cam2Stream; await playTimed(cam2Video, 5000); // the first picture arrives anyway
   } finally { cam2Starting = false; updateCam2UI(); }
 }
 async function startCam2Phone() { // a phone: start the secure link, then wait for the phone to call in
@@ -3697,6 +3738,7 @@ setInterval(() => {
   window.api.logRow({
     elapsed: streaming ? Math.round((Date.now() - streamStart) / 1000) : 0,
     renderFps, longFrames, camFps: camFpsNow, camDropped: camGaps, audioDb: Math.round(audioDb),
+    camTrack: (() => { const t = camStream && camStream.getVideoTracks()[0]; return t ? t.readyState + (t.muted ? '+muted' : '') : 'none'; })() + (camStarting ? '+starting' : '') + (camLost ? '+lost' : ''),
   });
   longFrames = 0;
 }, 10000);

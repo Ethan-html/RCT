@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('api', {
   sendChunk: (buf) => ipcRenderer.send('stream:chunk', buf),
   stopStream: () => ipcRenderer.invoke('stream:stop'),
   logRow: (row) => ipcRenderer.send('log:row', row),
+  logLine: (msg) => ipcRenderer.send('log:line', String(msg).slice(0, 2000)),
   openRecordings: () => ipcRenderer.invoke('recordings:open'),
   appName: () => ipcRenderer.invoke('app:name'),
   recDir: () => ipcRenderer.invoke('recordings:dir'),
