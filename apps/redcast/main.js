@@ -653,6 +653,8 @@ ipcMain.handle('yt:signOut', wrap(async () => yt.signOut()));
 ipcMain.handle('yt:prepare', wrap(async (tpl) => yt.prepare(tpl)));
 ipcMain.handle('yt:upcoming', wrap(async () => ({ list: await yt.upcoming() })));
 ipcMain.handle('yt:useScheduled', wrap(async (id) => yt.useScheduled(id)));
+// The YouTube live page, in the normal browser: this stream's control room while live, otherwise the general one.
+ipcMain.handle('yt:openLive', (e, id) => shell.openExternal(/^[\w-]+$/.test(id || '') ? `https://studio.youtube.com/video/${id}/livestreaming` : 'https://www.youtube.com/live_dashboard'));
 ipcMain.handle('yt:end', wrap(async (id) => ({ ended: await yt.end(id) })));
 ipcMain.handle('yt:viewers', async (e, id) => { try { return { ok: true, viewers: await yt.viewers(id) }; } catch (err) { return { ok: false }; } });
 // Redcast gets the capture card first. If Redcam (same computer) is holding it, ask Redcam to let go.

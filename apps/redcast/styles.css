@@ -1057,3 +1057,5 @@ input[type=time] { width: 100%; height: 40px; padding: 8px 12px; background: var
 .scheddays label.check { margin: 0; }
 #schedCard > * { grid-column: 1 / -1; }
 .dialog { max-height: 80vh; overflow: auto; }
+#pStream { cursor: pointer; }
+#pStream:hover { border-color: var(--muted); }

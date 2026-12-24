@@ -2,14 +2,18 @@
 // Kept apart from app.js so they can be tested on their own.
 
 // ---- audio meter zones (the same convention as OBS): green below -20 dB, yellow -20 to -9 dB, red above -9 dB ----
-const METER = { min: -60, yellow: -20, red: -9, target: -12 };
+const METER = { min: -60, yellow: -20, red: -9, target: -20 };
+// The operator keeps speech at the green/yellow edge; the stream is turned up by this much after the meters, so that edge plays at a normal loudness.
+const STREAM_BOOST_DB = 8;
+// Automatic volume: how many dB to add so that `level` (recent speech peaks) lands on the target. Limited, so it evens out and does not take over.
+const autoOffset = (level) => Math.max(-12, Math.min(12, METER.target - level));
 const meterPct = (db) => Math.max(0, Math.min(100, (db - METER.min) / (0 - METER.min) * 100));
 const dbToGain = (db) => Math.pow(10, db / 20);
 const sampleDb = (peak) => (peak > 0 ? Math.max(-100, 20 * Math.log10(peak)) : -100);
 
 // ---- smart gain ----
 // `samples` are loudness readings (dB, measured with the gain at 0 dB) taken while someone talks normally.
-// It picks ONE gain so the loud parts of speech sit at the top of the yellow zone (METER.target), never so high
+// It picks ONE gain so the loud parts of speech sit where green meets yellow (METER.target), never so high
 // that the very loudest sound would pass -3 dB. The result is a single fixed number: it is not adjusted again.
 function computeSmartGain(samples, opts) {
   const o = Object.assign({ target: METER.target, ceiling: -3, minGain: -20, maxGain: 30, minActive: 12 }, opts);

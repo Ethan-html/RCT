@@ -23,7 +23,7 @@
     <span class="pill" id="pCam"><i></i><span>Camera</span></span>
     <span class="pill" id="pAud"><i></i><span>Audio</span></span>
     <span class="pill" id="pTv"><i></i><span>External</span></span>
-    <span class="pill" id="pStream"><i></i><span>Stream</span></span>
+    <span class="pill" id="pStream" role="button" tabindex="0" title="Open the YouTube live page in your browser"><i></i><span>Stream</span></span>
   </div>
 </header>
 
@@ -377,7 +377,8 @@
           <div class="lvl"><div class="lvlbar"><i id="meterBar"></i><b class="pk" id="meterPk"></b><span class="tick" id="meterTick"></span></div>
             <div class="lvlscale"><span>-60</span><span>-40</span><span id="lvlY">-20</span><span id="lvlR">-9</span><span>0 dB</span></div></div>
           <div class="small" id="meterDb">Audio level: -</div>
-          <div class="small">Green is quiet, <b>yellow is where speech should sit</b>, red is too loud. The white mark is the level the smart set aims for.</div>
+          <div class="small">Green is quiet, <b>keep speech where green meets yellow</b> (the white mark), red is too loud. Redcast turns the stream up after this meter so it plays at a normal volume.</div>
+          <label class="check"><input type="checkbox" id="autoVol"> Automatic volume: turn quiet parts up and loud parts down</label>
           <label>Input volume (gain): <b id="gainVal">0 dB</b></label>
           <input type="range" id="gainRange" min="-20" max="30" step="0.5" value="0">
           <div class="row"><button id="btnGainReset">Reset to 0 dB</button><button id="btnSmart" class="primary">Smart set (listen 8 seconds)</button></div>

@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('api', {
   ytPrepare: (tpl) => ipcRenderer.invoke('yt:prepare', tpl),
   ytUpcoming: () => ipcRenderer.invoke('yt:upcoming'),
   ytUseScheduled: (id) => ipcRenderer.invoke('yt:useScheduled', id),
+  ytOpenLive: (id) => ipcRenderer.invoke('yt:openLive', id),
   ytEnd: (id) => ipcRenderer.invoke('yt:end', id),
   ytViewers: (id) => ipcRenderer.invoke('yt:viewers', id),
   camRelease: () => ipcRenderer.invoke('cam:release'),

@@ -59,7 +59,7 @@ document.addEventListener('change', saveSettings);
 document.addEventListener('input', saveSettings);
 
 // Camera & sound settings: changes work right away, but they are only remembered after the Save button on that page.
-const CAM_DEFAULTS = { cam: saved.cam || '', aud: saved.aud === undefined ? '' : saved.aud, gain: 0, delay: 0, vidAudio: saved.vidAudio || 'video', vidSpeakers: false, spk: '', spkVol: 100, gate: false, gateDb: -45, capSource: null, capFit: 'fit', cam2Source: 'pc', cam2Dev: '', cam2Fit: 'fit', cropLock: false, crop: { l: 0, t: 0, r: 0, b: 0 } };
+const CAM_DEFAULTS = { cam: saved.cam || '', aud: saved.aud === undefined ? '' : saved.aud, gain: 0, delay: 0, vidAudio: saved.vidAudio || 'video', vidSpeakers: false, spk: '', spkVol: 100, gate: false, gateDb: -45, autoVol: false, capSource: null, capFit: 'fit', cam2Source: 'pc', cam2Dev: '', cam2Fit: 'fit', cropLock: false, crop: { l: 0, t: 0, r: 0, b: 0 } };
 const camPrefs = Object.assign({}, CAM_DEFAULTS, readStore('camPrefs', {})); // what is saved
 const camDraft = JSON.parse(JSON.stringify(camPrefs));                       // what is on the page now
 const camKeys = Object.keys(CAM_DEFAULTS);
@@ -325,15 +325,21 @@ function ensureMixer() {
   const ctx = new AudioContext();
   const o = { ctx, sink: '' };
   o.streamDest = ctx.createMediaStreamDestination();
-  o.master = ctx.createGain(); o.master.connect(o.streamDest);
+  o.master = ctx.createGain();
+  // After the meter: turn the stream up, and round off anything that would now clip.
+  o.boost = ctx.createGain(); o.boost.gain.value = dbToGain(STREAM_BOOST_DB);
+  o.limit = ctx.createWaveShaper(); o.limit.curve = softClipCurve();
+  o.master.connect(o.boost); o.boost.connect(o.limit); o.limit.connect(o.streamDest);
   o.inGain = ctx.createGain(); o.inGain.gain.value = dbToGain(camDraft.gain); // input volume
   o.clip = ctx.createWaveShaper(); o.clip.curve = softClipCurve();            // a high gain rounds off at the top instead of crackling
   o.cam = ctx.createGain(); o.inGain.connect(o.clip);
   o.bypass = ctx.createGain(); o.clip.connect(o.bypass); o.bypass.connect(o.cam);            // the normal route; the noise gate route (loadGate) takes over while the gate is on
   o.delay = ctx.createDelay(1.0); o.delay.delayTime.value = (camDraft.delay || 0) / 1000; // audio delay: lines the sound up with a late picture
-  o.cam.connect(o.delay); o.delay.connect(o.master);
+  o.auto = ctx.createGain(); o.cam.connect(o.auto); o.auto.connect(o.delay); o.delay.connect(o.master); // o.auto: automatic volume (1 when off)
   o.inTap = mkTap(ctx, o.clip);                                                // what the microphone meter shows (after the gain)
-  o.vidStream = ctx.createGain(); o.vidStream.gain.value = 0; o.vidStream.connect(o.master);
+  o.vidStream = ctx.createGain(); o.vidStream.gain.value = 0;
+  o.vidTrim = ctx.createGain(); o.vidTrim.gain.value = dbToGain(-STREAM_BOOST_DB); // videos are already mixed loud: the boost leaves them as they were
+  o.vidStream.connect(o.vidTrim); o.vidTrim.connect(o.master);
   o.tvDest = ctx.createMediaStreamDestination();
   o.vidTv = ctx.createGain(); o.vidTv.gain.value = 0; o.vidTv.connect(o.tvDest);
   o.mon = ctx.createGain(); o.mon.gain.value = 0; o.mon.connect(ctx.destination); // this PC's speakers
@@ -572,7 +578,7 @@ function smartFinish() {
   smart = null; $('btnSmart').disabled = false; $('btnSmart').textContent = 'Smart set (listen 8 seconds)';
   if (!r.ok) { $('smartInfo').textContent = 'I did not hear enough speech. Ask the speaker to talk at their normal volume for the whole 8 seconds, then try again.'; return; }
   setGain(r.gain);
-  $('smartInfo').textContent = `Done: the gain is now ${r.gain > 0 ? '+' : ''}${r.gain} dB. The loud parts of speech now reach about ${Math.round(r.loud + r.gain)} dB, near the top of the yellow. It stays at this value. Press Save to keep it.`;
+  $('smartInfo').textContent = `Done: the gain is now ${r.gain > 0 ? '+' : ''}${r.gain} dB. The loud parts of speech now reach about ${Math.round(r.loud + r.gain)} dB, where green meets yellow. It stays at this value. Press Save to keep it.`;
   log('Smart gain: ' + r.gain + ' dB');
 }
 $('btnSmart').onclick = () => {
@@ -581,6 +587,24 @@ $('btnSmart').onclick = () => {
   smart = { start: performance.now(), samples: [] };
   $('btnSmart').disabled = true; $('smartInfo').textContent = 'Listening... ask the speaker to talk normally.';
 };
+
+// ----- automatic volume -----
+// Follows the speech peaks: quick to turn down, slow to turn up, and it holds still in pauses so room noise is not pumped up.
+let autoLevel = null;
+function autoTick(inNow) {
+  if (!camDraft.autoVol) { autoLevel = null; mx.auto.gain.setTargetAtTime(1, mx.ctx.currentTime, 0.05); return; }
+  if (inNow < -45) return;
+  autoLevel = autoLevel === null || inNow > autoLevel ? inNow : Math.max(inNow, autoLevel - 0.3);
+  const db = autoOffset(autoLevel), now = dbToGain(db);
+  mx.auto.gain.setTargetAtTime(now, mx.ctx.currentTime, now < mx.auto.gain.value ? 0.05 : 1);
+  $('smartInfo').textContent = `Automatic: ${db >= 0 ? 'adding +' : 'turning down '}${Math.round(db)} dB right now.`;
+}
+function syncAutoVol() {
+  const on = !!camDraft.autoVol;
+  $('autoVol').checked = on; $('gainRange').disabled = on; $('btnGainReset').disabled = on; $('btnSmart').disabled = on;
+  $('smartInfo').textContent = on ? 'Automatic volume is on.' : 'Smart set listens while the speaker talks normally, picks one gain and keeps it. It never changes by itself afterwards.';
+}
+$('autoVol').onchange = () => { camDraft.autoVol = $('autoVol').checked; if (camDraft.autoVol) smart = null; $('btnSmart').textContent = 'Smart set (listen 8 seconds)'; commitCamKey('autoVol'); syncAutoVol(); };
 
 // ----- the meters -----
 const lv = { inL: -100, inPk: -100, inPkT: 0, l: -100, r: -100, pkL: -100, pkR: -100, pkLT: 0, pkRT: 0 };
@@ -596,6 +620,7 @@ function meterTick() {
   if (!mx) { $('meterDb').textContent = 'Audio level: start the camera to see it'; return; }
   const [il, ir] = tapPeaks(mx.inTap), inNow = Math.max(il, ir);
   audioDb = inNow;
+  autoTick(inNow);
   lv.inL = fall(lv.inL, inNow); [lv.inPk, lv.inPkT] = holdPeak(lv.inPk, lv.inPkT, inNow, nowMs);
   const [ol, or] = tapPeaks(mx.outTap);
   lv.l = fall(lv.l, ol); lv.r = fall(lv.r, or);
@@ -604,7 +629,7 @@ function meterTick() {
   if (audioPaneOpen()) paintAudioPanel();
   if (view === 'Settings' && settingsPage === 'cam') {
     paintBar($('meterBar'), $('meterPk'), lv.inL, lv.inPk);
-    const zone = lv.inL > METER.red ? 'too loud' : lv.inL > METER.yellow ? 'good' : lv.inL > -50 ? 'low' : 'very quiet';
+    const zone = lv.inL > METER.red ? 'too loud' : lv.inL > METER.target - 4 ? 'good' : lv.inL > -50 ? 'low' : 'very quiet';
     $('meterDb').textContent = audioTrack ? `Audio level: ${Math.round(lv.inL)} dB (${zone})` : 'Audio level: no audio source';
   }
   if (smart) {
@@ -3683,6 +3708,8 @@ function pickMime() {
 }
 let ytState = { hasClient: false, signedIn: false, channel: '' };
 let currentDest = 'none', currentBroadcast = null;
+$('pStream').onclick = () => window.api.ytOpenLive(streaming && currentBroadcast ? currentBroadcast.broadcastId : null);
+$('pStream').onkeydown = (e) => { if (e.key === 'Enter') window.api.ytOpenLive(streaming && currentBroadcast ? currentBroadcast.broadcastId : null); };
 let viewerCount = null, diskWarned = 0; // people watching on YouTube; how serious the last low-disk warning was
 async function pollViewers() {
   if (!streaming || !currentBroadcast || currentDest !== 'youtube') { if (viewerCount !== null) { viewerCount = null; updateLiveStats(); } return; }
@@ -4072,6 +4099,7 @@ refreshRemoteInfo(); setInterval(refreshRemoteInfo, 4000);
 // Each step tells the launcher how far along it is, so its loading window can show a real progress bar.
 const boot = (pct, text) => { try { window.api.bootProgress(pct, text); } catch (e) { /* not started by the launcher */ } };
 function loadCamUI() { // puts the saved Camera & sound settings on the page
+  syncAutoVol();
   $('gainRange').value = camDraft.gain; $('gainVal').textContent = (camDraft.gain > 0 ? '+' : '') + camDraft.gain + ' dB';
   $('vidAudio').value = camDraft.vidAudio; $('capFit').value = camDraft.capFit; $('cropLock').checked = !!camDraft.cropLock;
   camDraft.crop = cropNorm(camDraft.crop); screenCap.crop = camDraft.crop; screenCap.fit = camDraft.capFit;

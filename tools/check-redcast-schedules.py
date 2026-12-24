@@ -53,5 +53,7 @@ with sync_playwright() as p:
     go(pg); check(pg.query_selector('#goUpcoming') is None, 'setting on: hidden in a scheduled time'); pg.click('#mBtns button.ghost')
     pg.evaluate("$('ytUpcomingOutside').checked = false; window.api.ytUpcoming = () => Promise.resolve({ ok: true, list: [] })")
     go(pg); check(pg.query_selector('#goUpcoming') is None, 'nothing upcoming: no dropdown')
+    pg.evaluate("window.__open = []; window.api.ytOpenLive = (id) => { window.__open.push(id); return Promise.resolve(); }; 0")
+    pg.evaluate("closeModal()"); pg.click('#pStream'); check(pg.evaluate("window.__open.length === 1 && window.__open[0] === null"), 'clicking Stream at the top opens the live page')
     b.close()
 print('\nALL PASSED' if not failed else f'\n{len(failed)} FAILED')
