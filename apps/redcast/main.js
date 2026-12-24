@@ -427,7 +427,7 @@ let ltStoreObj = null;
 const lt = () => ltStoreObj || (ltStoreObj = ltstore.createStore(ltDir()));
 const ltUrl = (file) => 'redcast-lt://files/' + encodeURIComponent(file);
 // Every answer has ok, the current list, and a plain-words error when something went wrong, so nothing fails silently.
-function ltReply(work) {
+function ltReply(work = () => ({})) {
   let extra = {}, error = '';
   try { extra = work() || {}; } catch (e) { error = e.message || String(e); }
   let items = null;
@@ -651,6 +651,8 @@ ipcMain.handle('yt:setClient', wrap(async (id, secret) => yt.setClient(id, secre
 ipcMain.handle('yt:signIn', wrap(async () => yt.signIn()));
 ipcMain.handle('yt:signOut', wrap(async () => yt.signOut()));
 ipcMain.handle('yt:prepare', wrap(async (tpl) => yt.prepare(tpl)));
+ipcMain.handle('yt:upcoming', wrap(async () => ({ list: await yt.upcoming() })));
+ipcMain.handle('yt:useScheduled', wrap(async (id) => yt.useScheduled(id)));
 ipcMain.handle('yt:end', wrap(async (id) => ({ ended: await yt.end(id) })));
 ipcMain.handle('yt:viewers', async (e, id) => { try { return { ok: true, viewers: await yt.viewers(id) }; } catch (err) { return { ok: false }; } });
 // Redcast gets the capture card first. If Redcam (same computer) is holding it, ask Redcam to let go.

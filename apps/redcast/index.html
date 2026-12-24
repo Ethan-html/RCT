@@ -443,6 +443,7 @@
           <h3>YouTube</h3>
           <div class="status" id="ytInfo">Checking...</div>
           <div class="row"><button id="btnYtSign" class="primary">Sign in with YouTube</button></div>
+          <div class="small">Default stream details: used when no schedule below covers the time.</div>
           <label>Stream title</label><input type="text" id="ytTitle" value="Sunday Service - {longdate}">
           <div class="small" id="ytTitlePreview"></div>
           <label>Description</label><textarea id="ytDesc" rows="3">Welcome to our service on {longdate}.</textarea>
@@ -452,6 +453,22 @@
           <select id="ytLatency"><option value="low">Low (recommended)</option><option value="normal">Normal</option><option value="ultraLow">Ultra low</option></select>
           <label class="check"><input type="checkbox" id="ytDvr" checked> Let viewers rewind (DVR)</label>
           <div class="small">Use {date} {longdate} {shortdate} {weekday} {month} {day} {year} {time} {service} in the title or description. Each time you start a stream, a new YouTube broadcast is created from this template.</div>
+        </div><div class="card" id="schedCard">
+          <h3>Scheduled stream details</h3>
+          <div class="small">During a scheduled time, START uses that schedule's details instead of the default.</div>
+          <div id="schedList"></div>
+          <div class="row"><button id="btnSchedAdd">Add a schedule</button></div>
+          <label class="check"><input type="checkbox" id="ytUpcomingOutside"> Only show upcoming YouTube streams outside scheduled times</label>
+          <div id="schedForm" hidden>
+            <label>Days</label><div class="scheddays" id="schedDays"></div>
+            <label>From</label><input type="time" id="schedFrom">
+            <label>To</label><input type="time" id="schedTo">
+            <label>Stream title</label><input type="text" id="schedTitle">
+            <label>Description</label><textarea id="schedDesc" rows="3"></textarea>
+            <label>Who can watch</label><select id="schedPrivacy"></select>
+            <div class="small" id="schedError"></div>
+            <div class="row"><button id="btnSchedSave" class="primary">Save schedule</button><button id="btnSchedCancel">Cancel</button></div>
+          </div>
         </div><div class="card adv" id="ytSetupCard">
           <h3>YouTube connection (one-time setup)</h3>
           <div class="small">Create a Google client ID once (see YOUTUBE-SETUP.md), paste it here, then use Sign in with YouTube above. After you connect, this is saved safely and this box goes away.</div>

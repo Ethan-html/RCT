@@ -245,6 +245,34 @@ function create(deps) {
     };
   }
 
+  // Streams scheduled ahead of time that have not started. "event" leaves out the go-live-now entry.
+  async function upcoming() {
+    const j = await api('GET', '/liveBroadcasts?part=snippet&broadcastStatus=upcoming&broadcastType=event&maxResults=50');
+    return (j.items || []).filter((b) => b.snippet && b.snippet.scheduledStartTime)
+      .map((b) => ({ id: b.id, title: b.snippet.title, start: b.snippet.scheduledStartTime }))
+      .sort((a, b) => new Date(a.start) - new Date(b.start));
+  }
+
+  // Stream to one of those. Its title, description and visibility stay as they are; it is only connected to our key and set to start by itself.
+  async function useScheduled(id) {
+    let stream;
+    try { stream = await ensureStream(); } catch (e) { throw at('Getting your stream key', e); }
+    const j = await api('GET', `/liveBroadcasts?part=snippet,contentDetails&id=${encodeURIComponent(id)}`);
+    const b = j.items && j.items[0];
+    if (!b) throw new Error('That scheduled stream is no longer on YouTube.');
+    const c = b.contentDetails || {};
+    if (!c.enableAutoStart || !c.enableAutoStop) {
+      const contentDetails = Object.assign({}, c, { enableAutoStart: true, enableAutoStop: true });
+      delete contentDetails.boundStreamId; delete contentDetails.boundStreamLastUpdateTimeMs;
+      try { await api('PUT', '/liveBroadcasts?part=contentDetails', { id, contentDetails }); }
+      catch (e) { throw at('Setting the scheduled stream to start by itself', e); }
+    }
+    try { await api('POST', `/liveBroadcasts/bind?part=id,contentDetails&id=${encodeURIComponent(id)}&streamId=${encodeURIComponent(stream.id)}`); }
+    catch (e) { throw at('Connecting the scheduled stream to your stream key', e); }
+    const info = stream.cdn.ingestionInfo;
+    return { broadcastId: id, streamId: stream.id, title: b.snippet.title, scheduled: true, url: info.ingestionAddress, key: info.streamName, watchUrl: `https://www.youtube.com/watch?v=${id}` };
+  }
+
   async function end(broadcastId) {
     try { await api('POST', `/liveBroadcasts/transition?broadcastStatus=complete&id=${encodeURIComponent(broadcastId)}&part=status`); return true; }
     catch (e) { return false; } // auto-stop will close it when the stream ends
@@ -256,7 +284,7 @@ function create(deps) {
     return d && d.concurrentViewers !== undefined ? Number(d.concurrentViewers) : null;
   }
 
-  return { status, setClient, signIn, signOut, prepare, end, viewers, expand: expandTemplate };
+  return { status, setClient, signIn, signOut, prepare, upcoming, useScheduled, end, viewers, expand: expandTemplate };
 }
 
 module.exports = { create, expandTemplate };

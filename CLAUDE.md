@@ -385,3 +385,10 @@ After and extras: 28 after-service report M; 29 sermon clip upload M; 30 set the
 - Import logic is in `apps/redcast/ltstore.js`. Cause of the old failures: `nativeImage` reads only PNG and JPEG, so WebP, GIF and BMP always failed; SVG was not accepted. Pictures are now checked in the page, the same way they are drawn, and every failure says why.
 - Text zones are saved per imported picture in `lowerthirds/index.json` (fractions of the picture). Each zone shows the big line, small line or its own words. Verse, message, welcome, thank you and countdown use them; Follow us and Give keep their own layout. Outlines appear only in the editor.
 - Pictures taller than 460 px are no longer squashed.
+
+## Scheduled stream details (2026-12-23, desktop only; the remote page was not touched)
+
+- The YouTube card's title, description and who can watch are the **default**. Settings > Going live > Scheduled stream details holds weekly schedules (days, from, to, title, description, who can watch), saved as `streamSchedules`.
+- In the "Ready to go live?" window: one matching schedule is used as it is; several show a picker; none shows title, description and who can watch filled with the default, and changes apply to that stream only.
+- A schedule cannot run past midnight. Test: `python3 tools/check-redcast-schedules.py` (not tried with real YouTube).
+- **Upcoming YouTube streams (2026-12-23):** if YouTube has scheduled events, the Go live window has a "Stream to" dropdown, default "New broadcast". A picked stream keeps its own details; Redcast binds its stream key and turns on auto start/stop. Setting "Only show upcoming YouTube streams outside scheduled times" is off by default.

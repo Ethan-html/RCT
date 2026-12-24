@@ -1047,3 +1047,13 @@ button.tech[data-stage="holding"] {
 #onnow .chip { min-width: 76px; }
 #onnow .chip:first-child { min-width: 64px; flex-shrink: 0; max-width: 130px; } /* the camera itself */
 @media (max-width: 1500px) { #colOut .onscreen > .sub { display: none; } }
+
+/* ---------- scheduled stream details ---------- */
+input[type=time] { width: 100%; height: 40px; padding: 8px 12px; background: var(--raise); color: var(--text); border: 1px solid var(--line); border-radius: 11px; font: inherit; color-scheme: dark; }
+.schedrow { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.schedrow span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.schedrow small { color: var(--muted); }
+.scheddays { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.scheddays label.check { margin: 0; }
+#schedCard > * { grid-column: 1 / -1; }
+.dialog { max-height: 80vh; overflow: auto; }

@@ -41,7 +41,7 @@ function showModal(title, html, buttons, wide) {
 function closeModal() { $('modal').hidden = true; }
 
 // ---------- saved settings ----------
-const SAVE_IDS = ['destMode', 'url', 'key', 'encoder', 'bitrate', 'fps', 'outMode', 'testClock', 'ytTitle', 'ytDesc', 'ytPrivacy', 'ytLatency', 'ytDvr', 'bibleFollow', 'endTv', 'endStream', 'cLoop', 'qAuto', 'capEnable', 'cam2Enable'];
+const SAVE_IDS = ['destMode', 'url', 'key', 'encoder', 'bitrate', 'fps', 'outMode', 'testClock', 'ytTitle', 'ytDesc', 'ytPrivacy', 'ytLatency', 'ytDvr', 'ytUpcomingOutside', 'bibleFollow', 'endTv', 'endStream', 'cLoop', 'qAuto', 'capEnable', 'cam2Enable'];
 function readStore(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (e) { return fallback; } }
 const saved = readStore('settings', {});
 SAVE_IDS.forEach((id) => {
@@ -3725,6 +3725,56 @@ function readStreamOpts() {
   };
 }
 
+// ---------- scheduled stream details ----------
+// The YouTube card holds the default title, description and who can watch. A schedule replaces them on its days, between its two times.
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+let schedules = readStore('streamSchedules', []);
+if (!Array.isArray(schedules)) schedules = [];
+let schedEditing = null; // the id being edited, or null for a new one
+const clock = (t) => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+const schedWhen = (s) => `${s.days.map((d) => DAY_NAMES[d]).join(', ')}, ${clock(s.from)} to ${clock(s.to)}`;
+function matchingSchedules(now = new Date()) {
+  const t = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  return schedules.filter((s) => s.days.includes(now.getDay()) && t >= s.from && t <= s.to);
+}
+function storeSchedules() { localStorage.setItem('streamSchedules', JSON.stringify(schedules)); }
+function drawSchedules() {
+  $('schedList').innerHTML = schedules.map((s) => `<div class="schedrow"><span><b>${esc(s.title)}</b><small>${esc(schedWhen(s))}</small></span><button data-edit="${s.id}">Edit</button><button data-del="${s.id}">Delete</button></div>`).join('');
+}
+function editSchedule(s) {
+  schedEditing = s ? s.id : null;
+  const v = s || { days: [], from: '', to: '', title: $('ytTitle').value, description: $('ytDesc').value, privacy: $('ytPrivacy').value };
+  $('schedDays').innerHTML = DAY_NAMES.map((n, i) => `<label class="check"><input type="checkbox" value="${i}"${v.days.includes(i) ? ' checked' : ''}> ${n}</label>`).join('');
+  $('schedFrom').value = v.from; $('schedTo').value = v.to; $('schedTitle').value = v.title; $('schedDesc').value = v.description;
+  $('schedPrivacy').innerHTML = $('ytPrivacy').innerHTML; $('schedPrivacy').value = v.privacy;
+  $('schedError').textContent = ''; $('schedForm').hidden = false; $('btnSchedAdd').hidden = true;
+}
+function closeScheduleForm() { $('schedForm').hidden = true; $('btnSchedAdd').hidden = false; }
+$('btnSchedAdd').onclick = () => editSchedule(null);
+$('btnSchedCancel').onclick = closeScheduleForm;
+$('btnSchedSave').onclick = () => {
+  const s = {
+    id: schedEditing || Date.now(), days: [...$('schedDays').querySelectorAll('input:checked')].map((c) => Number(c.value)),
+    from: $('schedFrom').value, to: $('schedTo').value, title: $('schedTitle').value.trim(), description: $('schedDesc').value, privacy: $('schedPrivacy').value,
+  };
+  const problem = !s.days.length ? 'Pick at least one day.' : !s.from || !s.to ? 'Set both times.' : s.to <= s.from ? '"To" must be later than "From".' : !s.title ? 'Type a title.' : '';
+  if (problem) { $('schedError').textContent = problem; return; }
+  const i = schedules.findIndex((x) => x.id === s.id);
+  if (i < 0) schedules.push(s); else schedules[i] = s;
+  storeSchedules(); drawSchedules(); closeScheduleForm();
+};
+$('schedList').onclick = (e) => {
+  const { edit, del } = e.target.dataset;
+  if (edit) editSchedule(schedules.find((s) => s.id === Number(edit)));
+  if (!del) return;
+  const s = schedules.find((x) => x.id === Number(del));
+  showModal('Delete this schedule?', `<p>${esc(s.title)}: ${esc(schedWhen(s))}</p>`, [
+    { label: 'Keep it', cls: 'ghost' },
+    { label: 'Delete', cls: 'primary', onClick: () => { schedules = schedules.filter((x) => x !== s); storeSchedules(); drawSchedules(); closeScheduleForm(); } },
+  ]);
+};
+drawSchedules();
+
 async function requestStart() {
   const o = readStreamOpts();
   const dest = effectiveDest();
@@ -3736,8 +3786,19 @@ async function requestStart() {
   if (!audioTrack) add('wn', 'No sound source picked', 'People watching will not hear anything. Pick one in Settings.');
   else if (audioDb > -75) add('ok', 'Sound is coming in', '');
   else add('wn', 'The sound is very quiet', 'Check that the right microphone or mixer is picked, and that it is turned up.');
+  const matches = dest === 'youtube' ? matchingSchedules() : [];
+  // Streams already scheduled on YouTube. No list, no dropdown; a slow or failed answer must not hold up going live.
+  let upcoming = [];
+  if (dest === 'youtube' && !($('ytUpcomingOutside').checked && matches.length)) {
+    try {
+      const r = await Promise.race([window.api.ytUpcoming(), new Promise((res) => setTimeout(() => res(null), 6000))]);
+      if (r && r.ok && Array.isArray(r.list)) upcoming = r.list;
+      else log('Could not get the upcoming YouTube streams' + (r && r.error ? ': ' + r.error : '.'));
+    } catch (e) { log('Could not get the upcoming YouTube streams: ' + e.message); }
+  }
   if (dest === 'youtube') {
-    add('ok', 'Going live on YouTube', `Signed in as ${ytState.channel}. Title: ${await window.api.ytExpand($('ytTitle').value)}`);
+    const title = !upcoming.length && matches.length === 1 ? ` Title: ${await window.api.ytExpand(matches[0].title)}` : '';
+    add('ok', 'Going live on YouTube', `Signed in as ${ytState.channel}.${title}`);
   } else if (dest === 'record') add('ok', 'Recording only', 'Nothing is sent to the internet.');
   else if (dest === 'rtmp') add('ok', 'Going live with your own stream address', '');
   else if (dest === 'file') add('wn', 'This is only a test', 'It saves a file on this computer. Nobody can watch it.');
@@ -3754,26 +3815,47 @@ async function requestStart() {
   const icon = { ok: '&#10003;', wn: '!', no: '&#10005;' };
   const head = blocked ? 'A few things need fixing first.' : warned ? 'Almost ready. Have a quick look at the yellow items.' : 'Everything looks good.';
   const html = `<div class="sd-head ${blocked ? 'no' : warned ? 'wn' : 'ok'}">${head}</div>` + lines.map((l) => `<div class="sd-row ${l.state}"><span class="sd-ic">${icon[l.state]}</span><span class="sd-tx"><b>${esc(l.title)}</b>${l.sub ? `<small>${esc(l.sub)}</small>` : ''}</span></div>`).join('');
+  // Inside one scheduled time: nothing to fill in. More than one: pick. None: the default details, ready to change for this stream only.
+  let extra = '';
+  if (dest === 'youtube' && !blocked && matches.length > 1) {
+    extra = `<label>Which service?</label><select id="goPick">${matches.map((s, i) => `<option value="${i}">${esc(s.title)} (${esc(clock(s.from))} to ${esc(clock(s.to))})</option>`).join('')}</select>`;
+  } else if (dest === 'youtube' && !blocked && !matches.length) {
+    extra = `<label>Stream title</label><input type="text" id="goTitle" value="${esc($('ytTitle').value)}"><label>Description</label><textarea id="goDesc" rows="3">${esc($('ytDesc').value)}</textarea><label>Who can watch</label><select id="goPrivacy">${$('ytPrivacy').innerHTML}</select>`;
+  }
+  if (upcoming.length && !blocked) {
+    const when = (t) => new Date(t).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    extra = `<label>Stream to</label><select id="goUpcoming"><option value="">New broadcast</option>${upcoming.map((u) => `<option value="${esc(u.id)}">${esc(u.title)} (${esc(when(u.start))})</option>`).join('')}</select><div id="goNew">${extra}</div>`;
+  }
+  // The details that will be sent, read when Go live is pressed.
+  const details = () => {
+    if (upcoming.length && $('goUpcoming') && $('goUpcoming').value) return { scheduledId: $('goUpcoming').value };
+    if ($('goTitle') && extra) return { title: $('goTitle').value.trim() || $('ytTitle').value, description: $('goDesc').value, privacy: $('goPrivacy').value };
+    const s = matches.length > 1 ? matches[Number($('goPick').value)] : matches[0];
+    return s ? { title: s.title, description: s.description, privacy: s.privacy } : {};
+  };
   const buttons = [{ label: 'Not yet', cls: 'ghost' }];
   if (blocked) buttons.push({ label: 'Open Settings', cls: 'primary', onClick: () => openSettings(dest === 'none' ? 'stream' : 'cam') });
-  else buttons.push({ label: dest === 'file' ? 'Start the test' : dest === 'record' ? 'Start recording' : 'Go live', cls: 'primary', onClick: beginStream });
-  showModal(blocked ? 'Not ready yet' : dest === 'record' ? 'Ready to record?' : 'Ready to go live?', html, buttons);
+  else buttons.push({ label: dest === 'file' ? 'Start the test' : dest === 'record' ? 'Start recording' : 'Go live', cls: 'primary', onClick: () => beginStream(details()) });
+  showModal(blocked ? 'Not ready yet' : dest === 'record' ? 'Ready to record?' : 'Ready to go live?', html + extra, buttons);
+  if ($('goPrivacy')) $('goPrivacy').value = $('ytPrivacy').value;
+  if ($('goUpcoming')) $('goUpcoming').onchange = () => { $('goNew').hidden = !!$('goUpcoming').value; };
 }
 
-async function beginStream() {
+async function beginStream(details) {
   const o = readStreamOpts();
   const dest = effectiveDest();
   currentDest = dest; currentBroadcast = null;
   if (dest === 'youtube') {
-    $('streamStatus').textContent = 'Creating your YouTube broadcast...';
-    const p = await window.api.ytPrepare(ytTemplate());
+    const picked = details && details.scheduledId;
+    $('streamStatus').textContent = picked ? 'Connecting to your scheduled stream...' : 'Creating your YouTube broadcast...';
+    const p = await (picked ? window.api.ytUseScheduled(picked) : window.api.ytPrepare(Object.assign(ytTemplate(), details)));
     if (!p.ok) { banner(p.error); $('streamStatus').textContent = 'Not streaming'; return; }
     currentBroadcast = p;
     o.url = p.url; o.key = p.key;
-    log(`YouTube broadcast created: ${p.title} ${p.watchUrl}`);
+    log(`YouTube broadcast ${picked ? 'picked' : 'created'}: ${p.title} ${p.watchUrl}`);
   }
   const r = await window.api.startStream(o);
-  if (!r.ok) { banner('Could not start: ' + r.error); if (currentBroadcast) window.api.ytEnd(currentBroadcast.broadcastId); return; }
+  if (!r.ok) { banner('Could not start: ' + r.error); if (currentBroadcast && !currentBroadcast.scheduled) window.api.ytEnd(currentBroadcast.broadcastId); return; }
   lastRecording = r.recording || ''; recSegments = r.recording ? [r.recording] : []; lastStreamOpts = Object.assign({}, o, { folder: r.folder || '' }); rc = { tries: 0, okAt: Date.now(), timer: null, waiting: false };
   log(`ffmpeg started (${r.encoder}) -> ${r.display}${r.recording ? ' + recording ' + r.recording : ''}`);
   startRecorder(o);
