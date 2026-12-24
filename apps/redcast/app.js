@@ -291,10 +291,13 @@ $('btnCam').onclick = () => startCamera();
 let techActive = false, streamAudio = null;
 let techStage = 'idle', techGuardReset = () => {}; // Tech error guard: idle -> armed (pressed once) -> holding (held, filling) -> on
 let audioDb = -100, silentSince = null, silentWarned = false;
-const effectiveMuted = () => techActive; // the only thing that cuts the audio is the Tech error screen
+let userMuted = false; // the Mute button in the audio panel. Never saved: Redcast always starts with sound on.
+const effectiveMuted = () => techActive || userMuted; // cuts what the stream and the recording hear
 function applyMute() {
   const m = effectiveMuted();
   if (mx) mx.master.gain.value = m ? 0 : 1;
+  const mb = $('aMute');
+  if (mb) { mb.textContent = userMuted ? 'Unmute audio' : 'Mute audio'; mb.classList.toggle('active', userMuted); mb.setAttribute('aria-pressed', userMuted ? 'true' : 'false'); }
   if (techActive && techStage !== 'idle') techGuardReset(); // switched on another way (the remote page): drop any half-finished press
   $('btnTech').classList.toggle('active', techActive);
   $('btnTech').textContent = techActive ? 'END TECH ERROR' : techStage === 'armed' ? 'HOLD 2 SEC' : techStage === 'holding' ? 'KEEP HOLDING' : 'TECH ERROR';
@@ -460,7 +463,7 @@ function buildAudioPane() {
   el.innerHTML = `
     <div class="ahead"><b>Audio</b><span class="small">Microphone and camera sound</span><button type="button" id="aClose">Close</button></div>
     <section class="atop">
-      <div class="alabel"><span>Microphone level</span><b id="aDb">-</b><i id="aClip" class="clipdot" title="Lights up if the sound is clipping">CLIP</i><button type="button" id="aClose2" class="aclose2" title="Close the audio panel (Esc)">Close</button></div>
+      <div class="alabel"><span>Microphone level</span><b id="aDb">-</b><i id="aClip" class="clipdot" title="Lights up if the sound is clipping">CLIP</i><button type="button" id="aMute" class="amute" title="Silences the stream and the recording until you press it again">Mute audio</button><button type="button" id="aClose2" class="aclose2" title="Close the audio panel (Esc)">Close</button></div>
       <div class="lvl big"><div class="lvlbar" id="aBar"><i id="aBarPk"></i></div><span class="gatemark" id="aGateMark" title="The noise gate opens above this line"></span>
         <div class="lvlscale"><span style="left:0%">-60</span><span style="left:33.3%">-40</span><span style="left:66.7%">-20</span><span style="left:85%">-9</span><span style="right:0">0 dB</span></div></div>
       <div class="zones"><span class="zq">Quiet</span><span class="zg" title="Good for speaking">Good for speaking</span><span class="zl">Loud</span></div>
@@ -511,6 +514,8 @@ function buildAudioPane() {
   $('aGateDb').oninput = () => setGateDb(Number($('aGateDb').value));
   $('aGateLearn').onclick = learnGate;
   $('aSpkVol').oninput = () => { camDraft.spkVol = Number($('aSpkVol').value); $('aSpkVal').textContent = camDraft.spkVol + '%'; applyMonitor(); commitCamKey('spkVol'); };
+  $('aMute').onclick = () => { userMuted = !userMuted; applyMute(); updatePills(); log(userMuted ? 'Audio muted' : 'Audio unmuted'); };
+  applyMute();
   $('aClose').onclick = closeAudioPanel; $('aClose2').onclick = closeAudioPanel;
 }
 function syncAudioPanel() {
@@ -1486,7 +1491,7 @@ $('btnTech').onclick = () => {
   const stopUnfill = () => { cancelAnimationFrame(unRaf); unRaf = 0; };
   const stage = (st) => {
     techStage = st; btn.dataset.stage = st;
-    btn.title = st === 'armed' ? 'Now press and hold for 2 seconds to switch the Tech error screen on' : 'Shows the Please stand by screen and cuts the audio. Press once, then press and hold for 2 seconds.';
+    btn.title = st === 'armed' ? 'Now press and hold for 2 seconds to switch the Tech error screen on' : 'Shows the “We’ll be right back” screen and cuts the audio. Press once, then press and hold for 2 seconds.';
     applyMute();
   };
   const disarm = () => { clearTimeout(armTimer); armTimer = null; cancelAnimationFrame(raf); raf = 0; stopUnfill(); setFill(0); if (techStage !== 'idle') stage('idle'); };
@@ -1691,17 +1696,19 @@ function refreshMainUI() {
   live.items.forEach((it) => {
     const c = document.createElement('span');
     c.className = 'chip';
-    c.innerHTML = esc(describe(it)) + (isBase(it.type) ? '' : ' <b title="Take off screen">x</b>');
+    c.title = describe(it);
+    c.innerHTML = `<span>${esc(describe(it))}</span>` + (isBase(it.type) ? '' : ' <b title="Take off screen">x</b>');
     if (!isBase(it.type)) c.querySelector('b').onclick = () => removeLiveItem(it.id);
     box.appendChild(c);
   });
-  const strip = (id, list) => { const b = $(id); b.innerHTML = ''; list.forEach((it) => b.appendChild(mk('span', 'chip', esc(describe(it))))); };
+  const strip = (id, list) => { const b = $(id); b.innerHTML = ''; list.forEach((it) => { const c = mk('span', 'chip', `<span>${esc(describe(it))}</span>`); c.title = describe(it); b.appendChild(c); }); };
   strip('engLive', live.items); strip('engPrev', preview.items);
   applyAudioMode();
   checkAutoHide();
   try { updateWebUI(); } catch (e) { /* the web page code is not loaded yet at start-up */ } // the page may have been taken off by CLEAR ALL or SEND
 }
 onSceneChange = () => { refreshMainUI(); saveScene(); };
+$('onnow').addEventListener('wheel', (e) => { e.currentTarget.scrollLeft += e.deltaY + e.deltaX; e.preventDefault(); }, { passive: false }); // more bubbles than fit: the wheel moves along them
 
 function saveScene() { /* the app always starts clean: plain camera, nothing on screen */ }
 
@@ -1747,7 +1754,8 @@ function updatePills() {
   $('liveBadge').textContent = streaming ? 'ON AIR' : 'OUTPUT';
   $('outDot').className = 'dot' + (streaming ? ' red' : '');
   setPill('pCam', videoReady ? 'ok' : 'bad', videoReady ? 'Camera OK' : 'Camera off');
-  if (!audioTrack) setPill('pAud', 'warn', 'No audio');
+  if (userMuted) setPill('pAud', 'bad', 'Audio muted'); // stays in view after the panel is closed
+  else if (!audioTrack) setPill('pAud', 'warn', 'No audio');
   else setPill('pAud', audioDb > -70 ? 'ok' : 'warn', audioDb > -70 ? 'Audio OK' : 'Audio quiet');
   { const n = [...screens.values()].filter((s) => s.open).length; setPill('pTv', n ? 'ok' : '', n ? `External: ${n} on` : 'External off'); }
   if (streaming) {
@@ -1932,6 +1940,7 @@ function applyDesign(slot, d, all) {
     const st = looks[s], p = PRESETS.find((x) => x.id === d.s.preset);
     const own = Object.assign({}, d.s);
     if ((STYLE_KEEPS_OWN_ANIMATION && s !== 'name') || (all && s !== slot)) { delete own.anim; delete own.animMs; delete own.shine; } // full lower thirds keep their own way of moving; a slide-in moves the way its shape does
+    plainGeometry(s);
     Object.assign(st, own);
     st.radius = p ? p.radius : 0; st.showText = true;
     if (s !== 'name') { st.boxX = 0; st.boxW = 1920; if (st.boxH < 200 || st.boxH > 400) st.boxH = LOOK_DEFAULTS[s].boxH; }
@@ -1940,34 +1949,190 @@ function applyDesign(slot, d, all) {
   buildLookControls(slot);
 }
 // ----- picture backgrounds: ready-made and imported (imported ones are permanent and shared by every project) -----
-async function loadLtLibrary() {
-  try { const r = await window.api.ltList(); setCustomBgs(r.items); } catch (e) { log('Could not read the lower-third pictures: ' + e.message); }
+// Loads a picture the same way the Output will, so "imported" always means "can be shown".
+function probePicture(url) {
+  return new Promise((resolve, reject) => {
+    const im = new Image(), timer = setTimeout(() => reject(new Error('it took too long to open')), 20000);
+    im.crossOrigin = 'anonymous';
+    im.onload = () => {
+      clearTimeout(timer);
+      try {
+        if (!im.naturalWidth || !im.naturalHeight) throw new Error('it has no size');
+        const cv = document.createElement('canvas'); cv.width = cv.height = 8;
+        const c = cv.getContext('2d'); c.drawImage(im, 0, 0, 8, 8); c.getImageData(0, 0, 1, 1); // a picture that would block streaming throws here
+        resolve({ w: im.naturalWidth, h: im.naturalHeight });
+      } catch (e) { reject(new Error(e.name === 'SecurityError' ? 'it links to things outside the file' : e.message)); }
+    };
+    im.onerror = () => { clearTimeout(timer); reject(new Error('it is damaged, too large, or not really a picture')); };
+    im.src = url;
+  });
 }
+// One place for every library change: whatever goes wrong is shown to the person.
+async function ltCall(what, call) {
+  let r;
+  try { r = await call(); } catch (e) { r = { ok: false, error: e.message, items: null }; }
+  if (r.items) setCustomBgs(r.items);
+  if (!r.ok) banner(what + ': ' + r.error);
+  return r;
+}
+async function loadLtLibrary() { await ltCall('Could not read the lower-third pictures', () => window.api.ltList()); }
 function applyPicture(slot, e, all) {
   const everyFull = LOWER_THIRD_STYLE_SCOPE === 'all' || all;
   const slots = everyFull ? FULL_SLOTS : [slot];
   slots.forEach((s) => {
     const st = looks[s], light = e.tone === 'light';
+    plainGeometry(s);
     Object.assign(st, { preset: 'image', bgId: e.id, imageFit: 'stretch', radius: 0, showText: !e.hasText, opacity: 100 });
     Object.assign(st, light ? { nameColor: '#14161a', textColor: '#14161a', titleColor: '#4a5266' } : { nameColor: '#ffffff', textColor: '#ffffff', titleColor: '#d6dbe6' });
-    st.boxX = 0; st.boxW = 1920; st.boxH = Math.max(120, Math.min(460, bandHeight(e)));
+    st.boxX = 0; st.boxW = 1920; st.boxH = Math.max(120, Math.min(1080, bandHeight(e))); // never squashed: a tall picture gets a tall area
+    if (bandHeight(e) > 460) st.boxBottom = 0;
+    if (bandHeight(e) > 1080) st.imageFit = 'fit';
     saveLook(s); resetLookGeometry(s);
   });
   buildLookControls(slot);
 }
+let ltImporting = false;
 async function importPictures(slot) {
-  const r = await window.api.ltImport();
-  setCustomBgs(r.items);
-  if (r.failed && r.failed.length) banner('Could not import: ' + r.failed.join(', '));
-  if (r.added && r.added.length) log('Imported ' + r.added.length + ' lower-third picture(s)');
-  buildLookControls(slot);
+  if (ltImporting) return;
+  ltImporting = true;
+  try {
+    const r = await ltCall('Could not import', () => window.api.ltImport());
+    if (r.canceled) return;
+    const failed = (r.failed || []).map((f) => `${f.name} (${f.reason})`), good = [];
+    for (const id of r.added || []) {
+      const e = bgEntry(id);
+      if (!e) continue;
+      try {
+        const size = await probePicture(e.src);
+        const saved = await ltCall('Could not import ' + e.name, () => window.api.ltSize(id, size.w, size.h));
+        if (saved.ok) good.push(id);
+      } catch (err) {
+        failed.push(`${e.name} (${err.message})`);
+        await ltCall('Could not clean up', () => window.api.ltRemove(id));
+      }
+    }
+    if (failed.length) banner('Could not import: ' + failed.join(', '));
+    if (good.length) log('Imported ' + good.length + ' lower-third picture(s)');
+    buildLookControls(slot);
+    if (good.length === 1 && bgEntry(good[0])) openZoneEditor(slot, bgEntry(good[0]));
+  } finally { ltImporting = false; }
 }
 async function removePicture(slot, e) {
-  const r = await window.api.ltRemove(e.id);
-  setCustomBgs(r.items);
-  FULL_SLOTS.forEach((s) => { if (looks[s].bgId === e.id) { setLook(s, looks[s]); saveLook(s); resetLookGeometry(s); } }); // anything using it goes back to its own design
+  const r = await ltCall('Could not remove the picture', () => window.api.ltRemove(e.id));
+  if (r.ok) FULL_SLOTS.forEach((s) => { if (looks[s].bgId === e.id) { plainGeometry(s); setLook(s, looks[s]); saveLook(s); resetLookGeometry(s); } }); // anything using it goes back to its own design
   buildLookControls(slot);
 }
+// A tall picture uses a taller bar; put the usual size back when it is no longer used.
+function plainGeometry(s) { if (looks[s].boxH > 460) { looks[s].boxH = LOOK_DEFAULTS[s].boxH; looks[s].boxBottom = LOOK_DEFAULTS[s].boxBottom; } }
+
+// ----- the text zone editor: draw boxes on a picture to say where the words go. Its outlines exist only here, never on the Output. -----
+let zed = null;
+const zClamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+function buildZoneEditor() {
+  const el = mk('div'); el.id = 'zoneModal'; el.tabIndex = -1; el.hidden = true;
+  el.innerHTML = `<div class="zsheet" role="dialog" aria-label="Text zones">
+    <h3 id="zTitle">Text zones</h3>
+    <p class="small">Drag on the picture to draw a box. Drag a box to move it, or a corner to resize it. The boxes are never shown on the Output.</p>
+    <div class="zstage" id="zStage"><canvas id="zCanvas"></canvas><div id="zBoxes"></div></div>
+    <div class="row zprops" id="zProps">
+      <label>Shows <select id="zRole"><option value="a">Big line</option><option value="b">Small line</option><option value="x">Its own words</option></select></label>
+      <input type="text" id="zText" maxlength="300" placeholder="Words for this box">
+      <label>Line up <select id="zAlign"><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
+      <label>Colour <input type="color" id="zColor"></label>
+      <button type="button" id="zColorAuto">Usual colour</button>
+      <button type="button" id="zDelete">Delete box</button>
+    </div>
+    <div class="row ztry"><input type="text" id="zTryA" value="Your big line goes here" aria-label="Try a big line"><input type="text" id="zTryB" value="A smaller line under it" aria-label="Try a small line"></div>
+    <div class="small zerr" id="zErr" role="alert"></div>
+    <div class="row"><button type="button" id="zCancel">Cancel</button><button type="button" class="primary" id="zSave">Save zones</button></div>
+  </div>`;
+  document.body.appendChild(el);
+  el.addEventListener('keydown', (e) => { // keys stay in here: the Show page shortcuts must not fire behind the editor
+    e.stopPropagation();
+    if (e.key === 'Escape') closeZoneEditor();
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && !/INPUT|SELECT/.test(e.target.tagName)) { e.preventDefault(); deleteZone(); }
+  });
+  const stage = $('zStage');
+  const at = (ev) => { const r = stage.getBoundingClientRect(); return { x: zClamp((ev.clientX - r.left) / r.width, 0, 1), y: zClamp((ev.clientY - r.top) / r.height, 0, 1) }; };
+  stage.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault(); el.focus();
+    const p = at(ev), box = ev.target.closest('.zbox'), corner = ev.target.dataset.corner;
+    if (box) {
+      zed.sel = Number(box.dataset.i);
+      const z = zed.zones[zed.sel];
+      zed.drag = corner ? { kind: 'size', ax: corner.includes('w') ? z.x + z.w : z.x, ay: corner.includes('n') ? z.y + z.h : z.y } : { kind: 'move', dx: p.x - z.x, dy: p.y - z.y };
+    } else {
+      if (zed.zones.length >= 12) return;
+      const role = !zed.zones.some((z) => z.role === 'a') ? 'a' : !zed.zones.some((z) => z.role === 'b') ? 'b' : 'x';
+      zed.zones.push({ x: p.x, y: p.y, w: 0, h: 0, role, align: 'center', color: '', text: '' });
+      zed.sel = zed.zones.length - 1;
+      zed.drag = { kind: 'size', ax: p.x, ay: p.y, fresh: true };
+    }
+    stage.setPointerCapture(ev.pointerId);
+    paintZoneEditor();
+  });
+  stage.addEventListener('pointermove', (ev) => {
+    const d = zed && zed.drag; if (!d) return;
+    const p = at(ev), z = zed.zones[zed.sel];
+    if (d.kind === 'move') { z.x = zClamp(p.x - d.dx, 0, 1 - z.w); z.y = zClamp(p.y - d.dy, 0, 1 - z.h); }
+    else { z.x = Math.min(p.x, d.ax); z.y = Math.min(p.y, d.ay); z.w = Math.abs(p.x - d.ax); z.h = Math.abs(p.y - d.ay); }
+    paintZoneEditor();
+  });
+  const end = () => {
+    if (!zed || !zed.drag) return;
+    const z = zed.zones[zed.sel];
+    if (zed.drag.fresh && (z.w < 0.02 || z.h < 0.05)) deleteZone(); // a click, not a box
+    else { z.w = Math.max(z.w, 0.02); z.h = Math.max(z.h, 0.05); z.x = Math.min(z.x, 1 - z.w); z.y = Math.min(z.y, 1 - z.h); }
+    zed.drag = null; paintZoneEditor();
+  };
+  stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+  const set = (k, v) => { const z = zed.zones[zed.sel]; if (z) { z[k] = v; paintZoneEditor(); } };
+  $('zRole').onchange = () => set('role', $('zRole').value);
+  $('zAlign').onchange = () => set('align', $('zAlign').value);
+  $('zColor').oninput = () => set('color', $('zColor').value);
+  $('zColorAuto').onclick = () => set('color', '');
+  $('zText').oninput = () => set('text', $('zText').value);
+  $('zDelete').onclick = deleteZone;
+  $('zTryA').oninput = $('zTryB').oninput = paintZoneEditor;
+  $('zCancel').onclick = closeZoneEditor;
+  $('zSave').onclick = async () => {
+    const r = await ltCall('Could not save the text zones', () => window.api.ltZones(zed.id, zed.zones));
+    if (!r.ok) { $('zErr').textContent = 'Not saved: ' + r.error; return; } // the editor stays open, so nothing is lost
+    const slot = zed.slot; closeZoneEditor(); buildLookControls(slot); log('Text zones saved');
+  };
+}
+function deleteZone() { if (!zed || zed.sel < 0) return; zed.zones.splice(zed.sel, 1); zed.sel = -1; zed.drag = null; paintZoneEditor(); }
+function paintZoneEditor() {
+  if (!zed) return;
+  const cv = $('zCanvas'), ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (zed.img.complete && zed.img.naturalWidth) ctx.drawImage(zed.img, 0, 0, cv.width, cv.height);
+  const st = Object.assign({}, looks[zed.slot], { preset: 'image' });
+  if (zed.zones.length) drawZones(ctx, { x: 0, y: 0, w: cv.width, h: cv.height }, st, zed.zones.filter((z) => z.w > 0 && z.h > 0), $('zTryA').value, $('zTryB').value, 1);
+  const boxes = $('zBoxes'); boxes.innerHTML = '';
+  zed.zones.forEach((z, i) => {
+    const b = mk('div', 'zbox' + (i === zed.sel ? ' on' : ''), `<span>${i + 1}</span>` + ['nw', 'ne', 'sw', 'se'].map((c) => `<i class="${c}" data-corner="${c}"></i>`).join(''));
+    b.dataset.i = i; Object.assign(b.style, { left: z.x * 100 + '%', top: z.y * 100 + '%', width: z.w * 100 + '%', height: z.h * 100 + '%' });
+    boxes.appendChild(b);
+  });
+  const z = zed.zones[zed.sel];
+  $('zProps').style.visibility = z ? 'visible' : 'hidden';
+  if (z) { $('zRole').value = z.role; $('zAlign').value = z.align; $('zColor').value = z.color || looks[zed.slot].nameColor || '#ffffff'; $('zText').style.visibility = z.role === 'x' ? 'inherit' : 'hidden'; if ($('zText').value !== z.text) $('zText').value = z.text; }
+}
+function openZoneEditor(slot, e) {
+  if (!$('zoneModal')) buildZoneEditor();
+  const img = bgImage(e.id);
+  zed = { slot, id: e.id, img, zones: JSON.parse(JSON.stringify(e.zones || [])), sel: -1, drag: null };
+  const cv = $('zCanvas'); cv.width = 1920; cv.height = Math.max(1, bandHeight(e));
+  $('zStage').style.maxWidth = `calc(46vh * ${cv.width / cv.height})`;
+  $('zTitle').textContent = 'Text zones: ' + e.name; $('zErr').textContent = '';
+  $('zoneModal').hidden = false; $('zoneModal').focus();
+  if (!img.complete) img.addEventListener('load', paintZoneEditor, { once: true });
+  img.addEventListener('error', () => { if ($('zErr')) $('zErr').textContent = 'This picture could not be loaded.'; }, { once: true });
+  paintZoneEditor();
+}
+function closeZoneEditor() { zed = null; $('zoneModal').hidden = true; }
 function galleryEl(slot) {
   const wrap = mk('div'), isName = slot === 'name';
   let all = false;
@@ -2001,7 +2166,7 @@ function galleryEl(slot) {
           const ctx = cv.getContext('2d'), gr = ctx.createLinearGradient(0, 0, 0, cv.height);
           gr.addColorStop(0, '#6a8199'); gr.addColorStop(1, '#2a3541'); ctx.fillStyle = gr; ctx.fillRect(0, 0, cv.width, cv.height);
           const im = bgImage(e.id), k = cv.width / 1920;
-          if (im && im.complete && im.naturalWidth) { const sh = bandHeight(e) * k; ctx.drawImage(im, 0, cv.height - sh, cv.width, sh); }
+          if (im && im.complete && im.naturalWidth) { const sh = Math.min(bandHeight(e) * k, cv.height), sw = sh * e.w / e.h; ctx.drawImage(im, (cv.width - sw) / 2, cv.height - sh, sw, sh); }
         };
         draw();
         const im = bgImage(e.id); if (im && !im.complete) im.addEventListener('load', draw, { once: true });
@@ -2010,6 +2175,9 @@ function galleryEl(slot) {
         const x = mk('span', 'gx', 'Remove'); x.title = 'Remove this picture from the library';
         x.onclick = (ev) => { ev.stopPropagation(); if (x.dataset.sure) { removePicture(slot, e); return; } x.dataset.sure = '1'; x.textContent = 'Click again to remove'; setTimeout(() => { x.dataset.sure = ''; x.textContent = 'Remove'; }, 3000); };
         b.appendChild(x);
+        const tz = mk('span', 'gx gz', e.zones && e.zones.length ? `Text zones (${e.zones.length})` : 'Add text zones');
+        tz.onclick = (ev) => { ev.stopPropagation(); openZoneEditor(slot, e); };
+        b.appendChild(tz);
       }
       g.appendChild(b);
     });
@@ -2018,7 +2186,7 @@ function galleryEl(slot) {
     const imp = mk('button', 'primary', 'Import picture...'); imp.onclick = () => importPictures(slot);
     const opn = mk('button', '', 'Open pictures folder'); opn.onclick = () => window.api.ltOpen();
     row.appendChild(imp); row.appendChild(opn); wrap.appendChild(row);
-    wrap.appendChild(mk('div', 'small', 'Imported pictures are kept by the app (not in your media folder) and are there every time you open it. Best size: 1920 wide, 200 to 460 tall (a PNG with see-through edges works well).'));
+    wrap.appendChild(mk('div', 'small', 'Imported pictures are kept by the app (not in your media folder) and are there every time you open it. PNG, JPG, WebP, GIF (first picture only), BMP and SVG work. Best size: 1920 wide, 200 to 460 tall.'));
   }
   return wrap;
 }
@@ -2030,7 +2198,7 @@ function shapeEl(slot) {
   const sel = mk('select'); opts.forEach(([v, n]) => sel.add(new Option(n, v))); sel.value = looks[slot].preset;
   sel.onchange = () => {
     const st = looks[slot]; // the look as it is now, not as it was when this control was built
-    if (st.preset === 'image' && sel.value !== 'image') { st.bgId = null; st.showText = true; st.opacity = LOOK_DEFAULTS[slot].opacity; }
+    if (st.preset === 'image' && sel.value !== 'image') { plainGeometry(slot); st.bgId = null; st.showText = true; st.opacity = LOOK_DEFAULTS[slot].opacity; }
     st.preset = sel.value; const p = PRESETS.find((x) => x.id === sel.value); st.radius = p ? p.radius : 0;
     if (isName && SHAPE_ANIM[sel.value]) st.anim = SHAPE_ANIM[sel.value]; // each shape arrives its own way (change it below if you like)
     saveLook(slot); buildLookControls(slot);
@@ -2264,7 +2432,8 @@ const playback = createPlaybackService({
 const isPlayingNow = () => { const p = curPlayer(); return !!pb.clip && p.clip === pb.clip && !p.el.paused && !p.el.ended; };
 
 // Draws a clip fitted inside a box: the live frame if it is the loaded video, otherwise its still picture.
-function drawClipFrame(ctx, clipId, x, y, w, h) {
+// seal: the box is rounded to whole pixels, so its shape can be a hair off the picture's. Cover the box then, instead of leaving a hairline.
+function drawClipFrame(ctx, clipId, x, y, w, h, seal) {
   const c = clipById(clipId);
   if (!c) return;
   const p = curPlayer();
@@ -2272,10 +2441,12 @@ function drawClipFrame(ctx, clipId, x, y, w, h) {
   if (c.kind === 'video' && p.clip === clipId && p.el.readyState >= 2 && p.el.videoWidth) { el = p.el; sw = el.videoWidth; sh = el.videoHeight; }
   else if (c.thumb && c.thumb.naturalWidth) { el = c.thumb; sw = el.naturalWidth; sh = el.naturalHeight; }
   if (!el) return;
-  const k = Math.min(w / sw, h / sh);
+  let k = Math.min(w / sw, h / sh);
+  const cover = Math.max(w / sw, h / sh);
+  if (seal && sw * cover - w <= 2 && sh * cover - h <= 2) k = cover; // only for rounding leftovers, never for a really different shape
   ctx.drawImage(el, x + (w - sw * k) / 2, y + (h - sh * k) / 2, sw * k, sh * k);
 }
-drawMediaItem = (ctx, it) => drawClipFrame(ctx, it.clipId, it.x, it.y, it.w, it.h);
+drawMediaItem = (ctx, it) => drawClipFrame(ctx, it.clipId, it.x, it.y, it.w, it.h, it.type === 'photo');
 
 function loadClip(id) {
   const cur = curPlayer();
@@ -3578,6 +3749,7 @@ async function requestStart() {
     if (free !== null && free < 10e9) add('wn', `${what} will be saved, but this computer is nearly full`, `Only ${(free / 1e9).toFixed(1)} GB is free. Free up some space first if you can.`);
     else add('ok', `${what} will be saved on this computer`, `In: ${where}`);
   }
+  if (userMuted) add('wn', 'The sound is muted', 'People watching will not hear anything. Unmute it in the audio panel.');
   const blocked = lines.some((l) => l.state === 'no'), warned = lines.some((l) => l.state === 'wn');
   const icon = { ok: '&#10003;', wn: '!', no: '&#10005;' };
   const head = blocked ? 'A few things need fixing first.' : warned ? 'Almost ready. Have a quick look at the yellow items.' : 'Everything looks good.';

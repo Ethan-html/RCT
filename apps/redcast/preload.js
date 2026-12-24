@@ -64,6 +64,8 @@ contextBridge.exposeInMainWorld('api', {
   ltList: () => ipcRenderer.invoke('lt:list'),
   ltImport: () => ipcRenderer.invoke('lt:import'),
   ltRemove: (id) => ipcRenderer.invoke('lt:remove', id),
+  ltSize: (id, w, h) => ipcRenderer.invoke('lt:size', id, w, h),
+  ltZones: (id, zones) => ipcRenderer.invoke('lt:zones', id, zones),
   ltOpen: () => ipcRenderer.invoke('lt:open'),
   openLogs: () => ipcRenderer.invoke('logs:open'),
   logDir: () => ipcRenderer.invoke('logs:dir'),

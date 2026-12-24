@@ -91,6 +91,9 @@ body.editing .editbar{display:flex}
 .card .noimg{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:12px;background:linear-gradient(135deg,var(--surface-2),var(--surface))}
 .card .meta{position:absolute;left:0;right:0;bottom:0;padding:30px 12px 10px;background:linear-gradient(transparent,rgba(0,0,0,.82));font-weight:560;font-size:13px;line-height:1.25;overflow-wrap:anywhere}
 .card .num{position:absolute;top:9px;left:9px;padding:2px 9px;border-radius:999px;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);font-size:11px;font-weight:600;color:#fff}
+.card.empty:not(:active){transform:none}
+body:not(.editing) .card.empty{cursor:default;opacity:.55}
+.quick button:disabled{opacity:.4;cursor:default}
 .card.flash{box-shadow:0 0 0 2px var(--accent)}
 .card .editov{position:absolute;inset:0;display:none;flex-direction:column;gap:6px;align-items:center;justify-content:center;background:rgba(10,10,10,.82);color:#fff;font-weight:600;font-size:13px}
 .card .editov .icon{color:var(--accent)}
@@ -303,7 +306,7 @@ kbd{background:var(--surface-3);border:1px solid var(--line);border-bottom-width
 
   <div class="editbar">
     <svg class="icon" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
-    <span>Edit mode: aim the camera, then tap a scene to save the position and a new thumbnail.</span>
+    <span>Edit mode: aim the camera, then tap a scene to save it. Tap a saved scene to clear it.</span>
   </div>
 
   <main id="presetGrid" class="grid"></main>
@@ -418,13 +421,6 @@ kbd{background:var(--surface-3);border:1px solid var(--line);border-bottom-width
           <p class="hint" style="margin-top:6px">Scales the header and scenes only.</p>
         </section>
 
-        <section class="group">
-          <h3>Automation</h3>
-          <a class="btn" href="/tracker" style="text-decoration:none">
-            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="1" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="1" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="23" y2="12"/></svg>Motion tracking
-          </a>
-          <p class="hint" style="margin-top:8px">Switch presets automatically when someone walks off the edge of the picture.</p>
-        </section>
       </div>
 
       <div class="col">
@@ -459,12 +455,24 @@ kbd{background:var(--surface-3);border:1px solid var(--line);border-bottom-width
     <p class="sub">Saves the camera's current position and takes a new thumbnail.</p>
     <label class="field"><span>Scene name</span><input class="input" id="nameInput" maxlength="40" autocomplete="off"></label>
     <div class="actions">
+      <button class="btn ghost danger" id="nameClear" type="button" style="margin-right:auto">Clear preset</button>
       <button class="btn ghost" id="nameCancel" type="button">Cancel</button>
       <button class="btn primary" id="nameOk" type="button">Save</button>
     </div>
   </div>
 </div>
 
+<!-- ============ confirm clear ============ -->
+<div class="modal" id="clearModal">
+  <div class="sheet" style="max-width:420px" role="alertdialog" aria-labelledby="clearTitle">
+    <h2 id="clearTitle">Clear scene?</h2>
+    <p class="sub">This erases its picture, its name and the saved position on the camera. It cannot be undone.</p>
+    <div class="actions">
+      <button class="btn ghost" id="clearCancel" type="button">Cancel</button>
+      <button class="btn primary" id="clearOk" type="button">Clear preset</button>
+    </div>
+  </div>
+</div>
 <div id="toasts"></div>
 
 <script>
@@ -482,7 +490,7 @@ function toast(msg, type) {
   el.className = "toast" + (type === "error" ? " error" : "");
   el.textContent = msg != null && String(msg).trim() ? String(msg) : (type === "error" ? "Something went wrong" : "Done");
   $("#toasts").appendChild(el);
-  setTimeout(() => el.remove(), type === "error" ? 5000 : 2600);
+  setTimeout(() => el.remove(), type === "error" ? 7000 : 2600);
 }
 let lastErrToast = 0;
 function errToastThrottled(m) { const n = Date.now(); if (n - lastErrToast > 3000) { lastErrToast = n; toast(m, "error"); } }
@@ -742,13 +750,14 @@ function buildQuick() {
     const b = document.createElement("button"); b.type = "button"; b.dataset.id = i; b.title = item.name;
     const n = document.createElement("b"); n.textContent = i;
     const t = document.createElement("span"); t.textContent = item.name;
+    b.disabled = !presetsData[i];
     b.append(n, t); box.appendChild(b);
   }
 }
 $("#quickScenes").addEventListener("click", (e) => { const b = e.target.closest("button[data-id]"); if (b) recallScene(b.dataset.id); });
 
 async function buildGrid() {
-  let data = {};
+  let data = presetsData;                       // keep what we have if this fails, so scenes don't all look empty
   try { data = await (await fetch("/presets.json?" + Date.now())).json(); } catch (e) {}
   presetsData = data; buildQuick();
   const grid = $("#presetGrid");
@@ -757,7 +766,7 @@ async function buildGrid() {
   for (let i = 1; i <= count; i++) {
     const item = data[i] || { name: "Preset " + i, img: "", version: 0 };
     const card = document.createElement("button");
-    card.type = "button"; card.className = "card"; card.dataset.id = i;
+    card.type = "button"; card.className = data[i] ? "card" : "card empty"; card.dataset.id = i;
     if (item.img) {
       const img = document.createElement("img");
       img.alt = ""; img.loading = "lazy"; img.src = item.img + "?v=" + item.version;
@@ -780,30 +789,37 @@ $("#presetGrid").addEventListener("click", async (e) => {
   const id = card.dataset.id;
   if (editing) {
     const cur = $(".meta", card).textContent || ("Preset " + id);
-    const name = await askName(id, cur);
-    if (name) saveScene(id, name);
+    const answer = await askName(id, cur, !!presetsData[id]);
+    if (answer && answer.clear) { if (await askClear(id, cur)) clearScene(id); }
+    else if (answer) saveScene(id, answer);
     return;
   }
+  if (!presetsData[id]) return;                 // empty scene: nothing to go to
   card.classList.add("flash"); setTimeout(() => card.classList.remove("flash"), 700);
   recallScene(id);
 });
 
 async function recallScene(n) {
   try { await postJSON(`/api/presets/${n}/recall`); toast("Scene " + n); }
-  catch (e) { toast(e.message || "Failed to recall scene", "error"); }
+  catch (e) { toast(e.message || "Failed to recall scene", "error"); buildGrid(); }   // another screen may have cleared it
 }
 async function saveScene(n, name) {
   try { await postJSON(`/api/presets/${n}/save`, { name }); await buildGrid(); toast("Scene " + n + " saved"); }
-  catch (e) { toast(e.message || "Save failed", "error"); }
+  catch (e) { toast(e.message || "Save failed", "error"); buildGrid(); }
+}
+async function clearScene(n) {
+  try { await postJSON(`/api/presets/${n}/clear`); await buildGrid(); toast("Scene " + n + " cleared"); }
+  catch (e) { toast(e.message || "Could not clear the scene", "error"); buildGrid(); }
 }
 
 /* ----- name dialog ----- */
 let nameResolve = null;
-function askName(id, current) {
+function askName(id, current, saved) {
   return new Promise((resolve) => {
     nameResolve = resolve;
     $("#nameTitle").textContent = "Save scene " + id;
     $("#nameInput").value = current;
+    $("#nameClear").classList.toggle("hidden", !saved);
     $("#nameModal").classList.add("show");
     setTimeout(() => { $("#nameInput").focus(); $("#nameInput").select(); }, 30);
   });
@@ -813,6 +829,24 @@ $("#nameOk").addEventListener("click", () => closeName($("#nameInput").value.tri
 $("#nameCancel").addEventListener("click", () => closeName(null));
 $("#nameInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#nameOk").click(); if (e.key === "Escape") closeName(null); });
 $("#nameModal").addEventListener("pointerdown", (e) => { if (e.target.id === "nameModal") closeName(null); });
+
+$("#nameClear").addEventListener("click", () => closeName({ clear: true }));
+
+/* ----- confirm clear ----- */
+let clearResolve = null;
+function askClear(id, name) {
+  return new Promise((resolve) => {
+    clearResolve = resolve;
+    $("#clearTitle").textContent = `Clear scene ${id} (${name})?`;
+    $("#clearModal").classList.add("show");
+    setTimeout(() => $("#clearCancel").focus(), 30);
+  });
+}
+function closeClear(ok) { $("#clearModal").classList.remove("show"); if (clearResolve) { clearResolve(ok); clearResolve = null; } }
+$("#clearOk").addEventListener("click", () => closeClear(true));
+$("#clearCancel").addEventListener("click", () => closeClear(false));
+$("#clearModal").addEventListener("pointerdown", (e) => { if (e.target.id === "clearModal") closeClear(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && clearResolve) closeClear(false); });
 
 /* ================= camera status ================= */
 async function updateCameraStatus() {

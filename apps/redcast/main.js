@@ -361,6 +361,7 @@ ipcMain.handle('layout:set', (e, l) => { if (['A', 'B', 'C'].includes(l)) writeC
 
 // ---------- Media folder: every photo and video in it shows up on the Videos & Photos shelf ----------
 const mediafolders = require('./mediafolders.js'); // listing the folder, new folders, moving and copying files in (all kept inside the media folder)
+const ltstore = require('./ltstore');
 const { VIDEO_EXT, IMAGE_EXT } = mediafolders;
 const mediaUrl = (rel) => 'redcast-media://files/' + rel.split('/').map(encodeURIComponent).join('/');
 
@@ -420,57 +421,36 @@ ipcMain.handle('media:import', async (e, list) => {
 // ---------- Lower-third pictures: imported pictures are permanent app assets ----------
 // They live in their own folder inside the app's data folder (never in the media folder), so they stay available
 // in every project and every session until the person removes them.
-const LT_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
+const LT_EXT = ltstore.EXT;
 const ltDir = () => path.join(app.getPath('userData'), 'lowerthirds');
-const ltIndexPath = () => path.join(ltDir(), 'index.json');
+let ltStoreObj = null;
+const lt = () => ltStoreObj || (ltStoreObj = ltstore.createStore(ltDir()));
 const ltUrl = (file) => 'redcast-lt://files/' + encodeURIComponent(file);
-function ltReadIndex() {
-  try { const a = JSON.parse(fs.readFileSync(ltIndexPath(), 'utf8')); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+// Every answer has ok, the current list, and a plain-words error when something went wrong, so nothing fails silently.
+function ltReply(work) {
+  let extra = {}, error = '';
+  try { extra = work() || {}; } catch (e) { error = e.message || String(e); }
+  let items = null;
+  try { items = lt().list().map((e) => ({ id: e.id, name: e.name, w: e.w, h: e.h, zones: e.zones, url: ltUrl(e.file) })); } catch (e) { error = error || e.message; }
+  error = error || lt().takeWarning();
+  return Object.assign({ ok: !error, error, items }, extra);
 }
-function ltWriteIndex(list) {
-  fs.mkdirSync(ltDir(), { recursive: true });
-  const tmp = ltIndexPath() + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(list, null, 2));
-  fs.renameSync(tmp, ltIndexPath()); // written whole or not at all
-}
-function ltList() {
-  const list = ltReadIndex().filter((e) => e && e.id && e.file && fs.existsSync(path.join(ltDir(), path.basename(e.file))));
-  return list.map((e) => ({ id: e.id, name: e.name, w: e.w, h: e.h, url: ltUrl(path.basename(e.file)) }));
-}
-ipcMain.handle('lt:list', () => ({ ok: true, items: ltList() }));
+ipcMain.handle('lt:list', () => ltReply());
 ipcMain.handle('lt:import', async () => {
-  const r = await dialog.showOpenDialog(mainWin, {
-    title: 'Choose lower-third pictures to import',
-    properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }],
-  });
-  if (r.canceled || !r.filePaths.length) return { ok: true, canceled: true, items: ltList(), added: [], failed: [] };
-  const index = ltReadIndex(), added = [], failed = [];
-  fs.mkdirSync(ltDir(), { recursive: true });
-  for (const src of r.filePaths) {
-    const ext = path.extname(src).toLowerCase(), base = path.basename(src, path.extname(src));
-    try {
-      if (!LT_EXT.has(ext)) throw new Error('not a supported picture');
-      const size = nativeImage.createFromPath(src).getSize();
-      if (!size.width || !size.height) throw new Error('could not be read');
-      const id = 'u-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      const file = id + ext;
-      fs.copyFileSync(src, path.join(ltDir(), file)); // a copy: the original can be moved or deleted afterwards
-      index.push({ id, name: base, file, w: size.width, h: size.height, added: Date.now() });
-      added.push(id);
-    } catch (e) { failed.push(path.basename(src)); }
-  }
-  if (added.length) ltWriteIndex(index);
-  return { ok: true, canceled: false, items: ltList(), added, failed };
+  let r;
+  try {
+    r = await dialog.showOpenDialog(mainWin, {
+      title: 'Choose lower-third pictures to import',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Pictures', extensions: [...LT_EXT].map((x) => x.slice(1)) }],
+    });
+  } catch (e) { return ltReply(() => { throw new Error('The file window could not be opened: ' + e.message); }); }
+  if (r.canceled || !r.filePaths.length) return ltReply(() => ({ canceled: true }));
+  return ltReply(() => lt().importFiles(r.filePaths));
 });
-ipcMain.handle('lt:remove', (e, id) => {
-  const index = ltReadIndex(), hit = index.find((x) => x.id === id);
-  if (hit) {
-    try { fs.unlinkSync(path.join(ltDir(), path.basename(hit.file))); } catch (err) { /* already gone */ }
-    ltWriteIndex(index.filter((x) => x.id !== id));
-  }
-  return { ok: true, items: ltList() };
-});
+ipcMain.handle('lt:size', (e, id, w, h) => ltReply(() => lt().setSize(id, w, h)));
+ipcMain.handle('lt:zones', (e, id, zones) => ltReply(() => lt().setZones(id, zones)));
+ipcMain.handle('lt:remove', (e, id) => ltReply(() => lt().remove(id)));
 ipcMain.handle('lt:open', () => { fs.mkdirSync(ltDir(), { recursive: true }); return shell.openPath(ltDir()); });
 
 // ---------- ffmpeg check ----------
@@ -918,6 +898,7 @@ app.whenReady().then(() => {
         if (!LT_EXT.has(path.extname(full).toLowerCase()) || !fs.existsSync(full)) return new Response('Not found', { status: 404 });
         return net.fetch(pathToFileURL(full).toString(), { bypassCustomProtocolHandlers: true }).then((res) => {
           const h = new Headers(res.headers); h.set('Access-Control-Allow-Origin', '*');
+          if (full.toLowerCase().endsWith('.svg')) h.set('Content-Type', 'image/svg+xml');
           return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
         });
       } catch (e) { return new Response('Not found', { status: 404 }); }

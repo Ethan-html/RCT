@@ -58,8 +58,11 @@ const BUILTIN_BGS = [
 const bgLib = BUILTIN_BGS.map((b) => Object.assign({ builtin: true }, b));
 // Imported pictures are permanent app assets kept by the main process; app.js hands the list over at start-up and after every change.
 function setCustomBgs(items) {
-  for (let i = bgLib.length - 1; i >= 0; i--) if (!bgLib[i].builtin) { delete bgImgs[bgLib[i].id]; bgLib.splice(i, 1); }
-  (items || []).forEach((u) => bgLib.push({ id: u.id, name: u.name, src: u.url, w: u.w, h: u.h, custom: true }));
+  if (!Array.isArray(items)) return; // the list could not be read: keep what we have
+  const keep = new Set(items.map((u) => u.id));
+  for (let i = bgLib.length - 1; i >= 0; i--) if (!bgLib[i].builtin) { if (!keep.has(bgLib[i].id)) delete bgImgs[bgLib[i].id]; bgLib.splice(i, 1); }
+  items.forEach((u) => bgLib.push({ id: u.id, name: u.name, src: u.url, w: u.w, h: u.h, zones: u.zones || [], custom: true }));
+  items.forEach((u) => bgImage(u.id)); // load now, so the picture is ready the first time it goes on screen
 }
 const bgImgs = {};
 const bgEntry = (id) => bgLib.find((b) => b.id === id) || null;
@@ -458,10 +461,10 @@ function drawPanelBg(ctx, st, img, x, y, w, h) {
           const k = Math.min(w / img.naturalWidth, h / img.naturalHeight);
           ctx.drawImage(img, x + (w - img.naturalWidth * k) / 2, y + (h - img.naturalHeight * k) / 2, img.naturalWidth * k, img.naturalHeight * k);
         } else ctx.drawImage(img, x, y, w, h);
-      } else {
+      } else if (!img || img.complete) { // nothing chosen, or it failed to load (while it is still loading nothing is drawn)
         ctx.setLineDash([14, 10]); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.strokeRect(x + 2, y + 2, w - 4, h - 4);
         ctx.setLineDash([]); ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = `${h * 0.16}px "Segoe UI", Arial`; ctx.textBaseline = 'middle';
-        ctx.fillText('Choose a picture in Settings', x + 30, y + h / 2); ctx.textBaseline = 'alphabetic';
+        ctx.fillText(img ? 'This picture could not be loaded' : 'Choose a picture in Settings', x + 30, y + h / 2); ctx.textBaseline = 'alphabetic';
       }
       break;
     }
@@ -666,6 +669,87 @@ function drawShine(ctx, st, it) {
   ctx.restore();
 }
 
+// ----- text zones: boxes marked on an imported picture, where the words go. Positions are fractions of the picture. -----
+const ZONE_DEFAULT_FULL = [{ x: 0.05, y: 0.74, w: 0.9, h: 0.22, role: 'a', align: 'center', color: '', text: '' }]; // a full-screen picture with no zones yet
+function zonesFor(st, it) {
+  if (st.preset !== 'image') return null;
+  const e = bgEntry(st.bgId);
+  if (!e || !e.custom) return null;
+  if (e.zones && e.zones.length) return e.zones;
+  return it.h > 600 ? ZONE_DEFAULT_FULL : null;
+}
+function wrapWords(ctx, text, maxW) {
+  const lines = []; let broke = false;
+  String(text).split('\n').forEach((para) => {
+    let line = '';
+    para.split(/\s+/).filter(Boolean).forEach((word) => {
+      const trial = line ? line + ' ' + word : word;
+      if (ctx.measureText(trial).width <= maxW) { line = trial; return; }
+      if (line) lines.push(line);
+      line = word;
+      while (line.length > 1 && ctx.measureText(line).width > maxW) { // one word wider than the box
+        let n = line.length - 1; while (n > 1 && ctx.measureText(line.slice(0, n)).width > maxW) n--;
+        lines.push(line.slice(0, n)); line = line.slice(n); broke = true;
+      }
+    });
+    if (line) lines.push(line);
+  });
+  return { lines, broke };
+}
+// The biggest lettering at which every part, wrapped, fits the box. parts: [{ s, rel, weight, color }], rel = size compared with the first.
+const fitCache = new Map();
+function fitZone(ctx, parts, w, h, family) {
+  const key = JSON.stringify([parts.map((p) => [p.s, p.rel, p.weight]), Math.round(w), Math.round(h), family]);
+  if (fitCache.has(key)) return fitCache.get(key);
+  const layout = (size) => {
+    let height = 0, broke = false; const rows = [];
+    parts.forEach((p, i) => {
+      const s = size * p.rel; ctx.font = fontStr(p.weight, s, family);
+      const r = wrapWords(ctx, p.s, w); broke = broke || r.broke;
+      r.lines.forEach((line) => { rows.push({ line, size: s, part: i }); height += s * 1.18; });
+    });
+    return { rows, height, broke };
+  };
+  let lo = 8, hi = Math.max(8, Math.floor(h / 1.18));
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2), r = layout(mid); if (r.height <= h && !r.broke) lo = mid; else hi = mid - 1; }
+  const out = layout(lo);
+  if (out.height > h) { // even the smallest lettering is too much: keep the lines that fit and say there is more
+    let used = 0; out.rows = out.rows.filter((r) => (used += r.size * 1.18) <= h);
+    const last = out.rows[out.rows.length - 1]; if (last) last.line = last.line.slice(0, -1) + '…';
+    out.height = out.rows.reduce((t, r) => t + r.size * 1.18, 0);
+  }
+  if (fitCache.size > 300) fitCache.clear();
+  fitCache.set(key, out);
+  return out;
+}
+// a = the big line, b = the small line. With only one of the two marked on the picture, both lines share that zone.
+function drawZones(ctx, it, st, zones, a, b, alpha) {
+  const hasA = zones.some((z) => z.role === 'a'), hasB = zones.some((z) => z.role === 'b');
+  zones.forEach((z) => {
+    const big = { s: st.nameCaps ? String(a || '').toUpperCase() : String(a || ''), rel: 1, weight: st.nameWeight, color: z.color || st.nameColor };
+    const small = { s: String(b || ''), rel: 0.6, weight: st.titleWeight || 'normal', color: z.color || st.titleColor };
+    let parts;
+    if (z.role === 'x') parts = [{ s: String(z.text || ''), rel: 1, weight: st.nameWeight, color: z.color || st.nameColor }];
+    else if (z.role === 'a') parts = hasB ? [big] : [big, small];
+    else parts = hasA ? [small] : [big, small];
+    parts = parts.filter((p) => p.s.trim());
+    if (!parts.length) return;
+    if (parts.length === 1) parts = [Object.assign({}, parts[0], { rel: 1 })];
+    const x = it.x + z.x * it.w, y = it.y + z.y * it.h, w = z.w * it.w, h = z.h * it.h;
+    const L = fitZone(ctx, parts, w * 0.96, h * 0.96, st.font);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); // nothing ever leaves its zone
+    ctx.globalAlpha *= alpha;
+    ctx.textBaseline = 'middle'; ctx.textAlign = z.align;
+    try { ctx.letterSpacing = '0px'; } catch (er) { /* ignore */ }
+    shadowOn(ctx, st, h);
+    const tx = z.align === 'left' ? x + w * 0.02 : z.align === 'right' ? x + w * 0.98 : x + w / 2;
+    let ty = y + (h - L.height) / 2;
+    L.rows.forEach((r) => { ctx.font = fontStr(parts[r.part].weight, r.size, st.font); ctx.fillStyle = parts[r.part].color; ctx.fillText(r.line, tx, ty + r.size * 0.59); ty += r.size * 1.18; });
+    ctx.restore();
+  });
+}
+
 function drawVerseItem(ctx, it, e) {
   const st = looks.verse;
   const ta = beginLookAnim(ctx, st, it, e), tf = typeFrac(st, e);
@@ -675,6 +759,11 @@ function drawVerseItem(ctx, it, e) {
   const sw = swaps[it.id];
   let p = 1;
   if (sw) { p = Math.min(1, (performance.now() - sw.start) / sw.dur); if (p >= 1) delete swaps[it.id]; }
+  const zones = zonesFor(st, it);
+  if (zones) {
+    if (sw && p < 1) { drawZones(ctx, it, st, zones, sw.oldText, sw.oldRef, (1 - p) * ta); drawZones(ctx, it, st, zones, it.text, it.ref, p * ta); } else drawZones(ctx, it, st, zones, it.text, it.ref, ta);
+    return;
+  }
   if (sw && p < 1) {
     paintVerse(ctx, it, sw.oldRef, sw.oldText, (1 - p) * ta, 1); // the old words fade out while the new ones fade in
     paintVerse(ctx, it, it.ref, it.text, p * ta, 1);
@@ -1068,6 +1157,14 @@ function drawCardItem(ctx, it, e) {
   const ta = beginLookAnim(ctx, st, it, e), tf = typeFrac(st, e);
   drawPanelBg(ctx, st, lookImg[slot], it.x, it.y, it.w, it.h);
   drawShine(ctx, st, it);
+  const zones = it.kind !== 'follow' && it.kind !== 'give' && zonesFor(st, it); // those two have icons / a QR code and keep their own layout
+  if (zones) {
+    if (st.showText !== false) {
+      const cd = it.kind === 'countdown' ? countdownText(it) : null;
+      drawZones(ctx, it, st, zones, cd ? cd.big : it.a, cd ? it.a || 'Service starts in' : it.b, ta);
+    }
+    return;
+  }
   const t = sinceAppear(it.id), h = it.h, cx = it.x + it.w / 2, show = st.showText !== false;
   const now = performance.now(), pulse = 1 + 0.035 * Math.sin(now / 420);
   ctx.save();

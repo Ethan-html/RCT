@@ -22,7 +22,7 @@ Last updated: 2026-12-16 (Camera 2, optional second camera / phone camera: see 4
 - **Repo:** `Ethan-html/RCT` on GitHub (public, so the launcher can read releases without login).
 - **Red Launcher** (`launcher/`): the only thing installed on a church PC. It installs, updates and opens the apps. Updates are never automatic; the launcher offers them. Startup setting is currently `"ask"`.
 - **Redcast** (`apps/redcast/`): Electron app. Camera / capture card, preview and output canvases, lower thirds, Bible verses, videos and photos, queue, web page display, external screens, recording, YouTube streaming via ffmpeg. About 5,000 lines across `app.js`, `looks.js`, `main.js`, `scene.js`, `yt.js`, `qr.js`, etc.
-- **Redcam** (`apps/redcam/`): PTZ camera controller. Python / Flask backend (packaged as `backend/ptz-backend.exe`, port 8080) plus a web UI (`index.html`). Has presets, move / zoom / focus, an END-stream hotkey macro, and a camera-picture module (`videoinput.py`: live preview, capture card, Redcast's shared camera). The motion tracker / automatic scene switching was removed on 2026-12-07.
+- **Redcam** (`apps/redcam/`): PTZ camera controller. Python / Flask backend (packaged as `backend/ptz-backend.exe`, port 8080) plus a web UI (`index.html`). Has presets (save, go to, clear; clearing erases the camera's copy with VISCA Memory Reset over TCP port 5678, `viscaPort` in `settings.json`; an empty scene cannot be recalled), move / zoom / focus, an END-stream hotkey macro, and a camera-picture module (`videoinput.py`: live preview, capture card, Redcast's shared camera). The motion tracker / automatic scene switching was removed on 2026-12-07 (the leftover `tracker.py` / `tracker.html` were finally removed on 2026-12-22).
 - **Other folders:** `shared/` (icons), `tools/` (release scripts), `docs/` (`SETUP.md`, `RELEASING.md`), `.github/workflows/release.yml`.
 - **Releasing:** GitHub Actions, then Release, then pick the app and bump. Or `RELEASE.bat`.
 
@@ -372,3 +372,16 @@ After and extras: 28 after-service report M; 29 sermon clip upload M; 30 set the
   - Redcast (`apps/redcast/sermon.js`, hooked from `main.js`): listens on 127.0.0.1:8765 only. Notes the sermon times against the recording clock, keeps them in `.sermon-session.json` in the stream's folder (survives reconnects and restarts), and when the stream ends cuts the parts out of the full recording with ffmpeg stream copy, joins them in order, and makes the MP3 (needs `libmp3lame` in the bundled ffmpeg; if missing, only the video is made).
   - **One folder per stream** now: each stream makes `<recordings folder>/Redcast <date-time>/` holding the full recording, `Sermon.mp4` and `Sermon audio.mp3`. This changes where all recordings go (they used to sit loose in the recordings folder).
   - Cut start may be up to about 2 seconds early (cut snaps to the video's keyframes, which come every 2 seconds). Timing is from the moment video starts flowing, so expect a second or so of error.
+
+## Small fixes (2026-12-22)
+
+- **Close / remove crosses** on the shelf tiles and list rows are drawn with CSS (the letter "x" never looked centred).
+- **Tech error screen** says "We'll be right back." only.
+- **Mute audio** button in the audio panel: silences stream and recording, shows "Audio muted" at the top, never saved across restarts.
+- **Quitting the launcher** now closes every app the normal way and waits for it (`shutdown()` in `runtime.js`). Before, only Redcam was stopped. Not yet confirmed on Windows that this cures the black background.
+
+## Lower-third picture import and text zones (2026-12-22)
+
+- Import logic is in `apps/redcast/ltstore.js`. Cause of the old failures: `nativeImage` reads only PNG and JPEG, so WebP, GIF and BMP always failed; SVG was not accepted. Pictures are now checked in the page, the same way they are drawn, and every failure says why.
+- Text zones are saved per imported picture in `lowerthirds/index.json` (fractions of the picture). Each zone shows the big line, small line or its own words. Verse, message, welcome, thank you and countdown use them; Follow us and Give keep their own layout. Outlines appear only in the editor.
+- Pictures taller than 460 px are no longer squashed.

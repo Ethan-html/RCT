@@ -251,9 +251,14 @@ async function waitStopped(ms) {
   await Promise.race([Promise.all([...dying.values()]), sleep(ms || 9000)]);
 }
 
+// Quitting the launcher: close every app the normal way and wait for it to finish, so no window or program is left behind or cut off.
+async function shutdown() {
+  for (const id of [...running.keys()]) close(id);
+  await waitStopped(9000);
+}
+
 function quitAll() {
   for (const rec of running.values()) if (rec.kind === 'win' && rec.proc) killTree(rec.proc);
 }
-const hasBackendApps = () => [...running.values()].some((r) => r.kind === 'win');
 
-module.exports = { init, displays, screenOf, isRunning, isStarting, loadingOf, isBusy, launch, focus, close, waitStopped, quitAll, hasBackendApps };
+module.exports = { init, displays, screenOf, isRunning, isStarting, loadingOf, isBusy, launch, focus, close, waitStopped, quitAll, shutdown };

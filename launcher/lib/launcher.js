@@ -118,8 +118,9 @@ function createTray() {
   ]));
 }
 async function askQuit() {
-  if (rt.hasBackendApps()) {
-    const r = await ask({ title: 'Quit the launcher?', detail: 'Redcam runs inside the launcher, so it will close too.', glyph: 'lch',
+  if (quitting) return;
+  if (runningNames().length) {
+    const r = await ask({ title: 'Quit the launcher?', detail: runningNames().join(' and ') + ' will close too. If you are streaming or recording, it will stop.', glyph: 'lch',
       buttons: [{ label: 'Quit launcher', kind: 'danger' }, { label: 'Cancel' }], cancel: 1 });
     if (r !== 0) return;
   }
@@ -140,7 +141,9 @@ async function askQuit() {
       if (res.launcherStarted) return;                // the installer is running and the launcher is already closing
     }
   }
-  quitting = true; rt.quitAll(); app.quit();
+  quitting = true;
+  if (win && !win.isDestroyed()) win.hide();
+  try { await rt.shutdown(); } finally { app.quit(); }
 }
 
 // ---------- Shift held at startup (Windows) ----------

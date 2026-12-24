@@ -214,7 +214,11 @@ pre { max-height: 180px; overflow: auto; background: #08090b; padding: 8px; font
 .engstrip { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 13px; overflow: hidden; }
 .engstrip .sub { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; margin-left: 8px; }
 .engstrip .sub:first-child { margin-left: 0; }
-.chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+/* The bubbles stay on one line: long ones shorten with "..." (hover for the whole name) instead of stacking. */
+.chips { min-width: 0; }
+.chip { min-width: 0; flex: 0 1 auto; }
+.chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip b { flex: none; }
 .spages { flex: 1; min-height: 0; overflow: auto; padding: 24px 28px 40px; }
 .ptitle { margin: 0 0 18px; font-size: 22px; font-weight: 800; }
 .cards.one { max-width: 640px; grid-template-columns: 1fr; }
@@ -1005,3 +1009,41 @@ button.tech[data-stage="holding"] {
 
 /* Camera 2 (optional): the parts that belong to one source (c2pc = a camera on this PC, c2ph = a phone) are hidden when the other is chosen. */
 #cam2Body [hidden] { display: none !important; }
+
+/* Close / remove crosses are drawn, not typed: a letter "x" sits low in its line, so it never looked centred. */
+.clip i:not(.sure), .qrow i { font-size: 0; width: 22px; height: 22px; }
+.clip i:not(.sure)::before, .clip i:not(.sure)::after, .qrow i::before, .qrow i::after { content: ""; position: absolute; left: 50%; top: 50%; width: 11px; height: 1.6px; border-radius: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }
+.clip i:not(.sure)::after, .qrow i::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.qrow i { top: calc(50% - 11px); right: 6px; }
+.audiopane .amute { margin-left: auto; height: 28px; font-size: 12px; padding: 0 12px; }
+.audiopane .amute.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+
+/* Text zone editor */
+#zoneModal { position: fixed; inset: 0; z-index: 25; background: rgba(0,0,0,.7); display: flex; align-items: flex-start; justify-content: center; padding-top: 6vh; } /* pinned to the top, so the picture never shifts while a box is dragged */
+#zoneModal[hidden] { display: none; }
+#zoneModal .zprops { min-height: 40px; }
+#zoneModal .zsheet { width: min(1000px, 94vw); max-height: 94vh; overflow: auto; background: var(--panel); border: 1px solid var(--line2); border-radius: 14px; padding: 16px 18px; }
+#zoneModal .row { flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.zstage { position: relative; margin: 8px auto 0; touch-action: none; cursor: crosshair; user-select: none; background: repeating-conic-gradient(#2b2f36 0% 25%, #353a42 0% 50%) 50% / 16px 16px; }
+.zstage canvas { display: block; width: 100%; height: auto; }
+#zBoxes { position: absolute; inset: 0; }
+.zbox { position: absolute; border: 1.5px dashed #fff; box-shadow: 0 0 0 1px #000; cursor: move; }
+.zbox.on { border: 2px solid var(--accent); }
+.zbox span { position: absolute; left: 0; top: 0; padding: 0 5px; font-size: 11px; background: #000; color: #fff; pointer-events: none; }
+.zbox i { position: absolute; width: 12px; height: 12px; background: #fff; border: 1px solid #000; display: none; }
+.zbox.on i { display: block; }
+.zbox i.nw { left: -7px; top: -7px; cursor: nwse-resize; } .zbox i.ne { right: -7px; top: -7px; cursor: nesw-resize; }
+.zbox i.sw { left: -7px; bottom: -7px; cursor: nesw-resize; } .zbox i.se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+.ztry input { flex: 1; min-width: 200px; }
+.zerr { color: #ff8a8a; min-height: 16px; }
+.gitem .gx.gz, .gitem:hover .gx.gz { display: block; position: static; margin-top: 4px; }
+#zoneModal .zprops label { display: flex; align-items: center; gap: 6px; margin: 0; width: auto; }
+#zoneModal .zprops select, #zoneModal .zprops input, #zoneModal .zprops button { width: auto; margin: 0; flex: none; }
+#zoneModal .zprops input[type=color] { width: 44px; height: 32px; padding: 2px; }
+/* "On screen" bubbles: one line, readable, using all the free room. The meters narrow on smaller windows to make space. */
+#colOut .onscreen { flex: 1 1 0; }
+#colOut .meters { width: clamp(64px, calc(9vw - 40px), 150px); }
+#onnow { flex: 1 1 0; overflow-x: auto; scrollbar-width: none; }
+#onnow .chip { min-width: 76px; }
+#onnow .chip:first-child { min-width: 64px; flex-shrink: 0; max-width: 130px; } /* the camera itself */
+@media (max-width: 1500px) { #colOut .onscreen > .sub { display: none; } }

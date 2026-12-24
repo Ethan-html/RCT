@@ -14,7 +14,7 @@ const electron = {
   net: { fetch: async () => { fetches++; if (fetchDelay) await new Promise((r) => setTimeout(r, fetchDelay)); const snap = JSON.parse(JSON.stringify(releases)); return { status: 200, ok: true, json: async () => snap }; } },
 };
 const fakeInst = { install: async (id, r, report) => { try { report({ pct: 50, text: 'x' }); await new Promise((q) => setTimeout(q, 30)); writeInstalled(id, r.version); return { warning: '' }; } catch (e) { console.log('INSTALL ERR', e.stack); throw e; } }, requirementsOk: () => true, runSetup: async () => {}, rollback() {}, installLauncher: async () => {} };
-const fakeRt = { init() {}, displays: () => [], isRunning: () => false, isStarting: () => false, loadingOf: () => null, screenOf: () => 0, isBusy: () => false, hasBackendApps: () => false, quitAll() {}, close() {}, waitStopped: async () => {}, launch: async () => {} };
+const fakeRt = { init() {}, displays: () => [], isRunning: () => false, isStarting: () => false, loadingOf: () => null, screenOf: () => 0, isBusy: () => false, shutdown: async () => {}, quitAll() {}, close() {}, waitStopped: async () => {}, launch: async () => {} };
 const orig = Module._load;
 Module._load = function (req, parent, ...r) {
   if (req === 'electron') return electron;

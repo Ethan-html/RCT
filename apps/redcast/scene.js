@@ -302,10 +302,8 @@ function drawItem(ctx, it, alpha, dy, e) {
     g.addColorStop(0, '#12306b'); g.addColorStop(1, '#0a1838');
     ctx.fillStyle = g; ctx.fillRect(it.x, it.y, it.w, it.h);
     ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
-    ctx.font = `bold ${it.h * 0.10}px "Segoe UI", Arial`;
-    ctx.fillText('Please stand by', it.x + it.w / 2, it.y + it.h * 0.48);
-    ctx.font = `${it.h * 0.052}px "Segoe UI", Arial`; ctx.fillStyle = '#c9d6f2';
-    ctx.fillText('We are having technical difficulties', it.x + it.w / 2, it.y + it.h * 0.60);
+    ctx.font = `bold ${it.h * 0.10}px "Segoe UI", Arial`; ctx.textBaseline = 'middle';
+    ctx.fillText("We'll be right back.", it.x + it.w / 2, it.y + it.h / 2);
     ctx.textAlign = 'left';
   } else if (it.type === 'name') {
     drawNameItem(ctx, it, e);
@@ -392,6 +390,19 @@ function resizeRect(o, corner, p, lock) {
   return { x, y, w: nw, h: nh };
 }
 
+// Where a double-clicked photo goes: as big as fits on the screen, same shape. If that would leave only a few pixels uncovered,
+// it is made very slightly bigger than the screen instead, so no black line shows along an edge.
+const NEAR_FULL = 4, BLEED = 1; // screen pixels (of 1920 x 1080)
+function fillBox(nw, nh) {
+  let k = Math.min(W / nw, H / nh);
+  const short = Math.max(W - nw * k, H - nh * k);
+  const bleed = short > 0.01 && short <= NEAR_FULL;
+  if (bleed) k = Math.max((W + 2 * BLEED) / nw, (H + 2 * BLEED) / nh);
+  const round = bleed ? Math.ceil : Math.round;
+  const w = round(nw * k - 1e-6), h = round(nh * k - 1e-6);
+  return { x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w, h };
+}
+
 function snapMove(it, x, y) {
   const T = 16;
   guides.x = null; guides.y = null;
@@ -439,9 +450,8 @@ function attachPreviewMouse(canvas) {
     const it = hitItem(toScene(e));
     if (!it || it.type !== 'photo' || !it.w || !it.h) return;
     drag = null; guides.x = null; guides.y = null;
-    const k = Math.min(W / it.w, H / it.h);
-    it.w = Math.round(it.w * k); it.h = Math.round(it.h * k);
-    it.x = Math.round((W - it.w) / 2); it.y = Math.round((H - it.h) / 2);
+    const im = typeof clipById === 'function' && (clipById(it.clipId) || {}).thumb; // the picture's true shape, free of earlier rounding
+    Object.assign(it, fillBox((im && im.naturalWidth) || it.w, (im && im.naturalHeight) || it.h));
     preview.sel = it.id;
     commit();
   });
@@ -459,7 +469,8 @@ function attachPreviewMouse(canvas) {
       it.x = Math.round(s.x); it.y = Math.round(s.y);
     } else {
       const r = resizeRect(drag.orig, drag.corner, p, drag.item.type === 'photo');
-      it.x = Math.round(r.x); it.y = Math.round(r.y); it.w = Math.round(r.w); it.h = Math.round(r.h);
+      // round the edges, not the size, so the corner that stays put never shifts by a pixel
+      it.x = Math.round(r.x); it.y = Math.round(r.y); it.w = Math.round(r.x + r.w) - it.x; it.h = Math.round(r.y + r.h) - it.y;
     }
   });
   window.addEventListener('mouseup', () => {

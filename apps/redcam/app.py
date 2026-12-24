@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -51,6 +52,7 @@ DEFAULT_SETTINGS = {
     # Sermon scene: 0 = none. When the camera goes to this scene Redcast is told the sermon started,
     # and when it goes to any other scene, that the sermon ended.
     "sermonPreset": 0,
+    "viscaPort": 5678,      # the camera's VISCA-over-TCP port, used to erase a preset
 }
 
 DEFAULT_DELAY = 5
@@ -144,6 +146,7 @@ def normalize_settings(payload, existing):
         "endEnabled": bool(payload.get("endEnabled", True)),
         "endSteps": clean_steps(payload.get("endSteps", [])),
         "sermonPreset": clamp_int(payload.get("sermonPreset", existing.get("sermonPreset", 0)), 0, 50, 0),
+        "viscaPort": clamp_int(existing.get("viscaPort"), 1, 65535, 5678),
     }
 
 
@@ -176,14 +179,14 @@ def camera_get(path_with_query: str, timeout: int = 4) -> bytes:
     return response.content
 
 
-def upsert_preset(num: str, name: str | None = None, bump_version: bool = True):
+def upsert_preset(num: str, name: str | None = None, bump_version: bool = True, has_image: bool = True):
     data = load_json(PRESETS_FILE, {})
     item = data.get(num, {"name": f"Preset {num}", "img": "", "version": 0})
     if name:
         item["name"] = name
-    item["img"] = f"/presets/{num}.jpg"
-    if bump_version:
-        item["version"] = int(item.get("version", 0)) + 1
+    item["img"] = f"/presets/{num}.jpg" if has_image else ""
+    if bump_version:  # never reuses a number, even after a clear, so an old thumbnail can't show again
+        item["version"] = max(int(time.time()), int(item.get("version", 0)) + 1)
     data[num] = item
     save_json(PRESETS_FILE, data)
     return item
@@ -203,6 +206,37 @@ def press_keys(keys: str):
     if not KEYS_RE.match(keys):
         raise ValueError(f"Invalid hotkey: {keys}")
     keyboard.press_and_release(keys)
+
+
+# ---------------------------------------------------------------- VISCA (erasing a preset)
+# The camera's HTTP commands can only set and call presets, so erasing one uses VISCA "Memory Reset" over TCP.
+def visca_clear_preset(num: int, timeout: float = 4.0):
+    """Erase preset `num` on the camera. Raises unless the camera confirms it finished."""
+    settings = get_settings()
+    ip = str(settings.get("ip", "")).strip()
+    if not ip:
+        raise ValueError("Camera IP is not configured")
+    host = urlparse("//" + ip).hostname  # the IP box may include the web port
+    port = clamp_int(settings.get("viscaPort"), 1, 65535, 5678)
+    deadline = time.monotonic() + timeout
+    buf = b""
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        sock.sendall(bytes([0x81, 0x01, 0x04, 0x3F, 0x00, num, 0xFF]))
+        while time.monotonic() < deadline:
+            sock.settimeout(max(0.05, deadline - time.monotonic()))
+            chunk = sock.recv(64)
+            if not chunk:
+                break
+            buf += chunk
+            *replies, buf = buf.split(b"\xff")
+            for reply in replies:
+                if len(reply) >= 2 and reply[0] == 0x90:
+                    kind = reply[1] & 0xF0
+                    if kind == 0x50:      # finished (0x40 before it only means "received")
+                        return
+                    if kind == 0x60:
+                        raise ValueError("The camera refused the command")
+    raise ValueError("The camera did not confirm")
 
 
 # ---------------------------------------------------------------- pages
@@ -358,6 +392,8 @@ def sermon_state():
 
 @app.route("/api/presets/<int:preset_num>/recall", methods=["POST"])
 def recall_preset(preset_num: int):
+    if str(preset_num) not in load_json(PRESETS_FILE, {}):  # empty or cleared: the camera is not touched
+        return jsonify({"status": "error", "message": f"Scene {preset_num} is empty"}), 404
     try:
         camera_get(f"cgi-bin/ptzctrl.cgi?ptzcmd&poscall&{preset_num}")
         notify_preset(preset_num)
@@ -371,7 +407,7 @@ def device_snapshot():
     try:
         if int(get_settings().get("videoDevice", -1)) == -1:
             return None
-        mod = sys.modules.get("tracker")
+        mod = sys.modules.get("videoinput")
         return mod.ENGINE.snapshot_jpeg() if mod is not None and mod.ENGINE is not None else None
     except Exception:
         return None
@@ -383,13 +419,41 @@ def save_preset(preset_num: int):
     name = str(payload.get("name", f"Preset {preset_num}")).strip() or f"Preset {preset_num}"
     try:
         camera_get(f"cgi-bin/ptzctrl.cgi?ptzcmd&posset&{preset_num}")
-        jpg = device_snapshot() or camera_get("snapshot.jpg", timeout=8)
     except CAMERA_ERRORS as exc:
         return jsonify({"status": "error", "message": str(exc)}), 400
+    try:
+        jpg = device_snapshot() or camera_get("snapshot.jpg", timeout=8)
+    except CAMERA_ERRORS:
+        # The camera has the position, so the scene must not look empty. Drop any old picture.
+        (PRESETS_DIR / f"{preset_num}.jpg").unlink(missing_ok=True)
+        upsert_preset(str(preset_num), name=name, has_image=False)
+        return jsonify({"status": "error", "message": "Position saved, but no picture could be taken"}), 502
 
     (PRESETS_DIR / f"{preset_num}.jpg").write_bytes(jpg)
     item = upsert_preset(str(preset_num), name=name, bump_version=True)
     return jsonify({"status": "ok", "preset": item})
+
+
+@app.route("/api/presets/<int:preset_num>/clear", methods=["POST"])
+def clear_preset(preset_num: int):
+    if not 1 <= preset_num <= 50:
+        return jsonify({"status": "error", "message": "Invalid scene number"}), 400
+    # Camera first: if it can't be erased there, nothing is removed here.
+    try:
+        visca_clear_preset(preset_num)
+    except CAMERA_ERRORS as exc:
+        return jsonify({"status": "error", "message":
+                        f"Could not clear scene {preset_num} on the camera ({exc}). "
+                        "Nothing was removed from Redcam. Try again."}), 502
+    try:
+        (PRESETS_DIR / f"{preset_num}.jpg").unlink(missing_ok=True)
+        data = load_json(PRESETS_FILE, {})
+        data.pop(str(preset_num), None)
+        save_json(PRESETS_FILE, data)
+    except OSError as exc:
+        return jsonify({"status": "error", "message":
+                        f"The camera cleared scene {preset_num}, but Redcam could not delete its copy ({exc}). Try again."}), 500
+    return jsonify({"status": "ok"})
 
 
 # ---------------------------------------------------------------- live PTZ control
@@ -556,14 +620,12 @@ def endstream_status():
         return jsonify(dict(_end_state))
 
 
-# ---------------------------------------------------------------- motion tracking add-on
+# ---------------------------------------------------------------- camera input (capture card / Redcast)
 try:
-    import tracker
-    tracker.init(app, resource_dir=RESOURCE_DIR, data_dir=DATA_DIR, camera_get=camera_get,
-                 get_settings=get_settings, load_json=load_json, save_json=save_json,
-                 camera_errors=CAMERA_ERRORS, settings_file=SETTINGS_FILE, on_preset=notify_preset)
-except Exception as exc:  # the controller keeps working even if tracking can't load
-    logging.getLogger("ptz").warning("Motion tracking disabled: %s", exc)
+    import videoinput
+    videoinput.init(app, camera_get=camera_get, get_settings=get_settings)
+except Exception as exc:  # the controller keeps working even if this can't load
+    logging.getLogger("ptz").warning("Camera inputs disabled: %s", exc)
 
 
 if __name__ == "__main__":
