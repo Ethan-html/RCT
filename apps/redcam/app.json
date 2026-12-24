@@ -1,7 +1,7 @@
 {
   "id": "redcam",
   "name": "Redcam",
-  "minLauncher": "1.1.2",
+  "minLauncher": "1.1.3",
   "type": "backend-window",
   "icon": "icon.ico",
   "appUserModelId": "com.red.redcam",
